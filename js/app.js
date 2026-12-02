@@ -457,18 +457,20 @@
       <ul class="checklist">${rows.map(({ s, errs }) => `<li><span class="ic ${errs.length ? "no" : "ok"}">${errs.length ? "!" : "✓"}</span><span><b>${esc(s.name)}</b>${errs.length ? ` — <a href="#" data-act="goto" data-id="${s.id}">needs attention</a>` : s.id === "bg" ? ` — ${bgYes ? bgYes + " “Yes” answer(s) with explanations" : "all “No”"}` : ""}</span></li>`).join("")}</ul>
       <h2>Documents that will be merged in</h2>
       <ul class="checklist">${attach.map(([k, t]) => `<li><span class="ic ${S.files[k] ? "ok" : "no"}">${S.files[k] ? "✓" : "!"}</span><span><b>${t}</b> — ${S.files[k] ? esc(names[k]) : "not attached"}</span></li>`).join("")}</ul>
-      <div class="note">Your packet will be saved as <b>${esc(who())} contracting packet.pdf</b>. It contains your Social Security number and bank details — store and send it securely.</div>
+      <div class="note">Your download is a ZIP containing <b>${esc(who())} contracting packet.pdf</b> plus each document as its own PDF. It contains your Social Security number and bank details — store and send it securely.</div>
       ${busy ? `<p class="big"><progress></progress><br>${esc(busy)}…</p>` : ""}
-      <div class="sigrow"><button type="button" class="btn red" data-act="generate"${busy || !allOk ? " disabled" : ""}>${result ? "Regenerate PDF" : "Create my PDF packet"}</button></div>
+      <div class="sigrow"><button type="button" class="btn red" data-act="generate"${busy || !allOk ? " disabled" : ""}>${result ? "Regenerate packet" : "Create my packet"}</button></div>
       ${!allOk ? `<p class="hint">Finish the sections marked “needs attention” to enable download.</p>` : ""}
       <div class="error" id="genErr" hidden></div>
       ${result ? `<div class="result"><h2>Your packet is ready</h2>
         <p><b>${esc(result.fileName)}</b> · ${(result.bytes.length / 1048576).toFixed(1)} MB · ${result.pages} pages</p>
         <p class="hint">File fingerprint (SHA-256):<br><code class="mono">${result.fingerprint}</code></p>
-        <div class="sigrow"><a class="btn primary" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">⬇ Download PDF</a>
+        <div class="sigrow"><a class="btn primary" href="${result.zipUrl}" download="${esc(result.zipName)}" data-act="downloaded">⬇ Download ZIP (packet + ${result.zipCount} individual files)</a></div>
+        <p class="hint">${esc(result.zipName)} · ${(result.zipSize / 1048576).toFixed(1)} MB. Opens into the full packet plus a folder with each document as its own PDF, named “${esc(who())} {document}.pdf”.</p>
+        <div class="sigrow"><a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download full packet PDF only</a>
         <a class="btn" href="${result.url}" target="_blank" rel="noopener">Open preview</a></div>
         <p>${esc(SUBMIT_HELP)}</p>
-        <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone — so download your PDF now.</p></div>` : ""}</div>`;
+        <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone — so download your files now.</p></div>` : ""}</div>`;
   };
 
   // ---- Shell rendering ------------------------------------------------------------------------------
@@ -583,7 +585,11 @@
       if (result && result.url) URL.revokeObjectURL(result.url);
       const pages = (await PDFLib.PDFDocument.load(out.bytes)).getPageCount();
       const fingerprint = await sha256Hex(out.bytes);
-      result = { url: URL.createObjectURL(blob), fileName: out.fileName, bytes: out.bytes, pages, fingerprint };
+      busy = "Creating ZIP of individual documents"; render(true);
+      const z = await buildZip(out, (m) => { busy = m; const p = $("#app .big"); if (p) p.lastChild.textContent = m + "…"; });
+      if (result && result.zipUrl) URL.revokeObjectURL(result.zipUrl);
+      result = { url: URL.createObjectURL(blob), fileName: out.fileName, bytes: out.bytes, pages, fingerprint,
+        zipUrl: URL.createObjectURL(new Blob([z.bytes], { type: "application/zip" })), zipName: out.fileName.replace(/\.pdf$/i, ".zip"), zipSize: z.bytes.length, zipCount: z.count };
       busy = ""; render(true);
       window.scrollTo(0, document.body.scrollHeight);
     } catch (err) {

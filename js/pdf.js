@@ -235,9 +235,13 @@
       check: `${who} Voided Check.pdf`,
     };
     const yn = (v) => (v ? "Yes" : "No");
+    // Section marks: each part runs from its start page to the next part's start.
+    const marks = [];
+    const P = (fileName) => marks.push({ name: fileName ? fileName.replace(/[\\/:*?"<>|]/g, "") : null, start: pdf.getPageCount() });
 
     // ---- Summary ---------------------------------------------------------------
     say("Building summary page");
+    P(null);
     d.newPage("Contracting Packet Summary");
     d.fields([["Agent", F.legalName || who, 2], ["Date prepared", fmtDate(new Date().toISOString().slice(0, 10)), 1]]);
     d.y -= 4;
@@ -270,6 +274,7 @@
 
     // ---- New Agent Profile -----------------------------------------------------
     say("Building profile");
+    P(`${who} Agent Profile.pdf`);
     d.newPage("New Agent Profile");
     d.fields([["New Producer / Contracting Agent LEGAL NAME", F.legalName]]);
     d.fields([["New Producer / Contracting Agent PREFERRED NAME", F.preferredName]]);
@@ -296,6 +301,7 @@
 
     // ---- Background questions ----------------------------------------------------
     say("Building background questions");
+    P(`${who} Background Questions.pdf`);
     d.newPage("Background & Legal Questions");
     const attachQueue = [];
     for (const q of window.BG_QUESTIONS) {
@@ -335,6 +341,7 @@
 
     // ---- Address history -----------------------------------------------------------
     say("Building address history");
+    P(`${who} Address History.pdf`);
     d.newPage("Personal Address History");
     d.para("PLEASE PROVIDE RESIDENCE HISTORY FOR THE LAST 7 YEARS. START WITH CURRENT ADDRESS BACK.", { size: 8.5, after: 4 });
     for (const r of S.addrRows || []) {
@@ -346,6 +353,7 @@
 
     // ---- AML, E&O -------------------------------------------------------------------
     say("Building AML / E&O");
+    P(`${who} AML and E&O Form.pdf`);
     d.newPage("AML, E&O & Required Documentation");
     d.heading("Anti-Money Laundering Training (AML)", { size: 12 });
     d.para("Anti-Money Laundering (AML) training is required by most of our carriers. Contracts will not be sent to the carriers prior to completion of AML.", { size: 8.6, color: GRAY, after: 2 });
@@ -359,10 +367,11 @@
     d.para(`State insurance license (${F.licenseState || "-"}): ${S.files.license ? "attached (" + names.license + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.license ? NAVY : RED });
     d.para(`Unexpired driver's license: ${S.files.dl ? "attached (" + names.dl + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.dl ? NAVY : RED });
     say("Attaching AML / E&O / license / driver's license");
-    for (const k of ["aml", "eo", "license", "dl"]) if (S.files[k]) await d.attach(S.files[k], names[k]);
+    for (const k of ["aml", "eo", "license", "dl"]) if (S.files[k]) { P(names[k]); await d.attach(S.files[k], names[k]); }
 
     // ---- Carrier history ---------------------------------------------------------------
     say("Building carrier history");
+    P(`${who} Carrier History.pdf`);
     d.newPage("Carrier History");
     d.fields([["Your name", F.legalName || who, 1.5], ["Date licensed", fmtDate(F.dateLicensed), 1]]);
     d.y -= 2;
@@ -388,10 +397,12 @@
 
     // ---- W-9 (official IRS page from the packet) ------------------------------------------
     say("Filling W-9");
+    P(`${who} W-9.pdf`);
     await fillW9(pdf, d, S, fonts);
 
     // ---- EFT -----------------------------------------------------------------------------------
     say("Building direct deposit");
+    P(`${who} Direct Deposit.pdf`);
     d.newPage("Electronic Funds Transfer");
     d.para("Starter checks and deposit slips will not be accepted. Carriers require a pre-printed voided check AND the check number must be over 100 - or a signed letter from a bank representative must accompany this form. The following information must be pre-printed (cannot be handwritten) on your document: account holder's name, routing number, and account number.", { bold: true, size: 9.2, after: 8 });
     d.fields([["Account holder name - must match the name on the voided check", F.eftName, 2.4], ["Account type", F.eftType, 1]]);
@@ -402,10 +413,11 @@
     d.para(window.EFT_AUTH, { size: 8.8, after: 4 });
     await d.signatureLine("SIGNATURE", S.agree.eft ? F.eftDate : "");
     d.para(`Voided check or bank letter: ${S.files.check ? "attached (" + names.check + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.check ? NAVY : RED });
-    if (S.files.check) await d.attach(S.files.check, names.check);
+    if (S.files.check) { P(names.check); await d.attach(S.files.check, names.check); }
 
     // ---- Signature authorization ----------------------------------------------------------------
     say("Building signature authorization");
+    P(`${who} Signature Authorization.pdf`);
     d.newPage("Signature Authorization");
     d.para("PLEASE READ THIS AUTHORIZATION, SIGN IN THE BOX BELOW AND SUBMIT THIS FORM BY FOLLOWING THE INSTRUCTIONS PROVIDED ON THE COVER PAGE.", { size: 8.8, after: 8 });
     d.para(`I, ${F.legalName || who}, ${window.SIGAUTH_BODY}`, { size: 9.2, lh: 12.4, after: 14 });
@@ -427,9 +439,60 @@
     const attachments = [];
     for (const q of window.BG_QUESTIONS) for (const f of ((S.bg[q.id] || {}).files || [])) attachments.push({ label: `Explanation support, question ${q.id}`, file: f });
     for (const k of ["aml", "eo", "license", "dl", "check"]) if (S.files[k]) attachments.push({ label: names[k], file: S.files[k] });
+    P(`${who} Completion Certificate.pdf`);
     await addCertificate(pdf, d, fonts, S, { who, preHash, preCount, attachments });
     say("Finalizing");
-    return { bytes: await pdf.save(), fileName: `${who} contracting packet.pdf`.replace(/[\\/:*?"<>|]/g, "") };
+    const total = pdf.getPageCount();
+    const parts = marks.map((m, i) => ({ name: m.name, start: m.start, end: i + 1 < marks.length ? marks[i + 1].start : total }));
+    return { parts, who, bytes: await pdf.save(), fileName: `${who} contracting packet.pdf`.replace(/[\\/:*?"<>|]/g, "") };
+  }
+
+  // ---- ZIP (store-only; PDFs are already compressed) -------------------------------------
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+  function makeZip(files) {
+    const enc = new TextEncoder(), out = [], central = [];
+    const now = new Date();
+    const dtime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const ddate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    let offset = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dtime, true); lh.setUint16(12, ddate, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+      lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      out.push(new Uint8Array(lh.buffer), name, f.data);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+      ch.setUint16(12, dtime, true); ch.setUint16(14, ddate, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+      ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + size;
+    }
+    const cdSize = central.reduce((n, a) => n + a.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    const all = out.concat(central, [new Uint8Array(end.buffer)]);
+    const buf = new Uint8Array(all.reduce((n, a) => n + a.length, 0)); let o = 0;
+    for (const a of all) { buf.set(a, o); o += a.length; }
+    return buf;
+  }
+  // Full packet at the root + one PDF per document inside a "First Last" folder.
+  async function buildZip(result, onProgress) {
+    const src = await PDFDocument.load(result.bytes);
+    const files = [{ name: result.fileName, data: result.bytes }];
+    const folder = result.who.replace(/[\\/:*?"<>|]/g, "");
+    for (const part of result.parts) {
+      if (!part.name || part.end <= part.start) continue;
+      onProgress && onProgress(`Splitting: ${part.name}`);
+      const doc = await PDFDocument.create();
+      const idx = Array.from({ length: part.end - part.start }, (_, i) => part.start + i);
+      (await doc.copyPages(src, idx)).forEach((p) => doc.addPage(p));
+      files.push({ name: `${folder}/${part.name}`, data: await doc.save() });
+    }
+    return { bytes: makeZip(files), count: files.length - 1 };
   }
 
   // ---- Completion certificate ----------------------------------------------------------
@@ -576,4 +639,5 @@
 
   window.buildPacket = buildPacket;
   window.sha256Hex = sha256Hex;
+  window.buildZip = buildZip;
 })();
