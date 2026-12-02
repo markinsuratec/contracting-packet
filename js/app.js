@@ -469,6 +469,7 @@
         <p class="hint">${esc(result.zipName)} · ${(result.zipSize / 1048576).toFixed(1)} MB. Opens into the full packet plus a folder with each document as its own PDF, named “${esc(who())} {document}.pdf”.</p>
         <div class="sigrow"><a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download full packet PDF only</a>
         <a class="btn" href="${result.url}" target="_blank" rel="noopener">Open preview</a></div>
+        ${testSendOn() ? `<div class="note"><b>TEST MODE:</b> send this ZIP to the test mailbox only. Use fake data.<div class="sigrow"><button type="button" class="btn red" data-act="testsend">Send test copy by email</button></div><div class="hint" id="sendMsg" role="status"></div></div>` : ""}
         <p>${esc(SUBMIT_HELP)}</p>
         <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone — so download your files now.</p></div>` : ""}</div>`;
   };
@@ -579,7 +580,24 @@
     if (a === "resign") { S.resign = true; return render(true); }
     if (/^sig/.test(a)) return sigAction(a);
     if (a === "generate") return generate();
+    if (a === "testsend") return testSend(b);
   });
+
+  // ---- TEST-MODE live send (hidden unless js/config.js sets an endpoint AND the URL has #testsend) ----
+  const testSendOn = () => !!(window.MAIL_ENDPOINT && /testsend/.test(location.hash));
+  function toB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+  async function testSend(btn) {
+    const msg = $("#sendMsg"), say = (t) => { if (msg) msg.textContent = t; };
+    if (!result || !testSendOn()) return;
+    btn.disabled = true; say("Sending…");
+    try {
+      const r = await fetch(window.MAIL_ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ filename: result.zipName, who: who(), zip: toB64(result.zipBytes) }) });
+      const j = await r.json();
+      say(j && j.ok ? "Sent. Check the test mailbox (" + (j.sizeMb || "?") + " MB)." : "Not sent: " + ((j && j.error) || "unknown error"));
+    } catch (err) { say("Not sent: " + (err && err.message ? err.message : err)); }
+    btn.disabled = false;
+  }
 
   async function generate() {
     busy = "Starting"; result = null; render(true);
@@ -595,7 +613,7 @@
       const z = await buildZip(out, (m) => { busy = m; const p = $("#app .big"); if (p) p.lastChild.textContent = m + "…"; });
       if (result && result.zipUrl) URL.revokeObjectURL(result.zipUrl);
       result = { url: URL.createObjectURL(blob), fileName: out.fileName, bytes: out.bytes, pages, fingerprint,
-        zipUrl: URL.createObjectURL(new Blob([z.bytes], { type: "application/zip" })), zipName: out.fileName.replace(/\.pdf$/i, ".zip"), zipSize: z.bytes.length, zipCount: z.count };
+        zipUrl: URL.createObjectURL(new Blob([z.bytes], { type: "application/zip" })), zipName: out.fileName.replace(/\.pdf$/i, ".zip"), zipSize: z.bytes.length, zipCount: z.count, zipBytes: z.bytes };
       busy = ""; render(true);
       window.scrollTo(0, document.body.scrollHeight);
     } catch (err) {
