@@ -559,6 +559,12 @@
     const b = e.target.closest("[data-act]"); if (!b) return;
     const a = b.dataset.act;
     if (a === "downloaded") return;
+    if (a === "welcomeok") return closeWelcome();
+    if (a === "welcomecopy") {
+      let ok = false; try { await navigator.clipboard.writeText(location.href); ok = true; } catch (_) {}
+      const m = $("#copyMsg"); if (m) m.textContent = ok ? "Link copied. Paste it into an email or message to yourself, then open it on a computer." : "Could not copy automatically — please copy the address from your browser’s address bar.";
+      return;
+    }
     if (a === "go") return go(+b.dataset.i);
     if (a === "goto") { e.preventDefault(); return go(STEPS.findIndex((s) => s.id === b.dataset.id)); }
     if (a === "next") return next();
@@ -601,6 +607,37 @@
   }
 
   const AGREE_LABELS = { att: "Agent Attestation", eo: "E&O section", w9: "IRS Form W-9", eft: "Direct Deposit (EFT)", auth: "Signature Authorization" };
+  // ---- Welcome notice: insist on a computer ---------------------------------------------------------
+  const onPhone = () => /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, innerWidth) < 820);
+  function showWelcome() {
+    const phone = onPhone(), wrap = document.createElement("div");
+    wrap.className = "modal-back"; wrap.id = "welcome";
+    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="wtitle" tabindex="-1">
+      <h2 id="wtitle">Welcome to your contracting packet</h2>
+      <p class="big"><b>Please use a computer (laptop or desktop) to complete this packet — not a phone.</b></p>
+      <p>The packet has long forms, document uploads, a signature step and a multi-file download that do not work reliably on phones. Using a phone can leave you with lost progress or an incomplete packet.</p>
+      ${phone ? `<div class="callout">It looks like you are on a phone. Please open this page on a computer instead.</div>` : ""}
+      <p class="hint">Have these ready as PDF, PNG or JPG files: AML certificate, E&amp;O certificate, state insurance license, driver’s license, and a pre-printed voided check or bank letter.</p>
+      <div class="sigrow">${phone
+        ? `<button type="button" class="btn primary" data-act="welcomecopy">Copy this page’s link to open on a computer</button>`
+        : `<button type="button" class="btn primary" data-act="welcomeok" id="welcomeok">I’m on a computer — continue</button>`}</div>
+      ${phone ? `<div class="hint" id="copyMsg" role="status"></div><p><button type="button" class="linkbtn" data-act="welcomeok">Continue on this phone anyway (not recommended)</button></p>` : ""}
+    </div>`;
+    document.body.appendChild(wrap);
+    document.querySelector(".shell").inert = true; document.querySelector(".top").inert = true;
+    const first = wrap.querySelector("button"); if (first) first.focus();
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const b = [...wrap.querySelectorAll("button")]; if (!b.length) return;
+      const i = b.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); b[b.length - 1].focus(); } else if (!e.shiftKey && i === b.length - 1) { e.preventDefault(); b[0].focus(); }
+    });
+  }
+  function closeWelcome() {
+    const w = $("#welcome"); if (w) w.remove();
+    document.querySelector(".shell").inert = false; document.querySelector(".top").inert = false;
+    const h = $("#app h1"); if (h) { h.tabIndex = -1; h.focus(); }
+  }
   const warn = (e) => { if (hasData()) { e.preventDefault(); e.returnValue = ""; } };
   window.addEventListener("beforeunload", warn);
 
@@ -608,4 +645,5 @@
   window.__packet = { S, go, render, V, STEPS };
   logEv("Form opened");
   go(0);
+  showWelcome();
 })();
