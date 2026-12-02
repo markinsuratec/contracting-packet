@@ -11,7 +11,10 @@
   const S = {
     f: {}, bg: {}, addrRows: [{}], carriers: [{}], files: {}, agree: {}, bypass: {},
     biz: false, mailDiff: false, noCarriers: false, sigData: null, resign: false,
+    log: [], done: {}, sigType: "", startedAt: new Date().toISOString(),
   };
+  // Activity log kept in memory only; it records WHAT happened and WHEN, never field contents.
+  const logEv = (m) => S.log.push({ t: new Date().toISOString(), m });
   let step = 0, maxStep = 0, result = null, busy = "";
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -123,7 +126,7 @@
     ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#000";
     let drawing = false, ink = false, last = null;
     const pos = (e) => { const r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) * (c.width / r.width), y: (e.clientY - r.top) * (c.height / r.height) }; };
-    c.addEventListener("pointerdown", (e) => { drawing = true; last = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + 0.1, last.y + 0.1); ctx.stroke(); ink = true; c._ink = true; e.preventDefault(); });
+    c.addEventListener("pointerdown", (e) => { drawing = true; last = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + 0.1, last.y + 0.1); ctx.stroke(); ink = true; c._ink = true; c._type = "drawn"; e.preventDefault(); });
     c.addEventListener("pointermove", (e) => { if (!drawing) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; e.preventDefault(); });
     const end = () => { drawing = false; };
     c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
@@ -142,18 +145,18 @@
   function sigAction(act) {
     const c = $("#sigpad"); if (!c) return;
     const ctx = c._ctx;
-    if (act === "sigclear") { ctx.clearRect(0, 0, c.width, c.height); c._ink = false; }
+    if (act === "sigclear") { ctx.clearRect(0, 0, c.width, c.height); c._ink = false; c._type = ""; }
     if (act === "sigtype") {
       const name = (S.f.legalName || who()).trim();
       ctx.clearRect(0, 0, c.width, c.height);
       let size = 120; ctx.fillStyle = "#000";
       do { ctx.font = `italic ${size}px "Snell Roundhand","Segoe Script","Brush Script MT","Apple Chancery",cursive`; size -= 6; } while (ctx.measureText(name).width > c.width - 60 && size > 30);
-      ctx.textBaseline = "middle"; ctx.fillText(name, 30, c.height / 2); c._ink = true;
+      ctx.textBaseline = "middle"; ctx.fillText(name, 30, c.height / 2); c._ink = true; c._type = "typed";
     }
     if (act === "sigsave") {
       const url = c._ink ? trimCanvas(c) : null;
       if (!url) { $(".err-sig").textContent = "Please draw or type your signature first."; return; }
-      S.sigData = url; S.resign = false; render();
+      S.sigData = url; S.sigType = c._type || "drawn"; S.resign = false; logEv(`Signature saved (${S.sigType})`); render();
     }
   }
 
@@ -461,6 +464,7 @@
       <div class="error" id="genErr" hidden></div>
       ${result ? `<div class="result"><h2>Your packet is ready</h2>
         <p><b>${esc(result.fileName)}</b> · ${(result.bytes.length / 1048576).toFixed(1)} MB · ${result.pages} pages</p>
+        <p class="hint">File fingerprint (SHA-256):<br><code class="mono">${result.fingerprint}</code></p>
         <div class="sigrow"><a class="btn primary" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">⬇ Download PDF</a>
         <a class="btn" href="${result.url}" target="_blank" rel="noopener">Open preview</a></div>
         <p>${esc(SUBMIT_HELP)}</p>
@@ -513,6 +517,7 @@
   function next() {
     const errs = V[STEPS[step].id]();
     if (errs.length) return showErrors(errs);
+    if (!S.done[STEPS[step].id] && step > 0) { S.done[STEPS[step].id] = 1; logEv(`Completed section: ${STEPS[step].name}`); }
     go(step + 1);
   }
 
@@ -529,6 +534,7 @@
     if (t.dataset && t.dataset.k) {
       const v = t.type === "checkbox" ? t.checked : t.value;
       setPath(t.dataset.k, v);
+      if (/^agree\./.test(t.dataset.k) && v) logEv(`Signer applied signature to: ${AGREE_LABELS[t.dataset.k.slice(6)] || t.dataset.k.slice(6)}`);
       if (t.dataset.k === "f.w9_class" && v !== "llc") S.f.w9_llc = S.f.w9_llc || "";
       if (t.dataset.re) render(true);
       return;
@@ -540,6 +546,7 @@
         const bad = fileOk(f);
         if (bad) { if (errBox) errBox.textContent = bad; t.value = ""; return; }
         const rec = await readFile(f);
+        logEv(`Attached file '${rec.name}' (${Math.round(rec.size / 1024)} KB, ${rec.type})`);
         if (t.dataset.file) S.files[key] = rec;
         else { (S.bg[key] = S.bg[key] || {}).files = (S.bg[key].files || []).concat(rec); }
       }
@@ -575,7 +582,8 @@
       const blob = new Blob([out.bytes], { type: "application/pdf" });
       if (result && result.url) URL.revokeObjectURL(result.url);
       const pages = (await PDFLib.PDFDocument.load(out.bytes)).getPageCount();
-      result = { url: URL.createObjectURL(blob), fileName: out.fileName, bytes: out.bytes, pages };
+      const fingerprint = await sha256Hex(out.bytes);
+      result = { url: URL.createObjectURL(blob), fileName: out.fileName, bytes: out.bytes, pages, fingerprint };
       busy = ""; render(true);
       window.scrollTo(0, document.body.scrollHeight);
     } catch (err) {
@@ -586,10 +594,12 @@
     }
   }
 
+  const AGREE_LABELS = { att: "Agent Attestation", eo: "E&O section", w9: "IRS Form W-9", eft: "Direct Deposit (EFT)", auth: "Signature Authorization" };
   const warn = (e) => { if (hasData()) { e.preventDefault(); e.returnValue = ""; } };
   window.addEventListener("beforeunload", warn);
 
   // Test hook (used only by automated checks; holds no persistence)
   window.__packet = { S, go, render, V, STEPS };
+  logEv("Form opened");
   go(0);
 })();
