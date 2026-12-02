@@ -304,7 +304,7 @@
     <tr><td><b>IRS Form W-9</b></td><td>Tax information so commissions are reported and paid correctly.</td></tr>
     <tr><td><b>Direct Deposit (EFT)</b></td><td>Banking information for electronic commission payments.</td></tr>
     <tr><td><b>Signature Authorization</b></td><td>Final authorization to submit contracts on your behalf.</td></tr></tbody></table>
-    <div class="note"><b>Heads up:</b> because nothing is saved, refreshing or closing this page erases your answers. Plan to finish in one sitting. Estimated time: 20–30 minutes.</div></div>`;
+    <div class="note alert" role="alert"><b>Heads up:</b> because nothing is saved, refreshing or closing this page erases your answers. Plan to finish in one sitting. Estimated time: 20–30 minutes.</div></div>`;
 
   R.profile = () => `<div class="card"><h1>New Agent Profile</h1><p class="lead">Your personal and contact information.</p>
     <div class="grid">
