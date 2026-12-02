@@ -458,13 +458,12 @@
     };
     const bar = (x, w, y, text) => { pg().drawRectangle({ x, y: y - 3, width: w, height: 12, color: rgb(0.86, 0.87, 0.9) }); pg().drawText(text, { x: x + 3, y, size: 7.4, font: d.b }); return y - 16; };
     let y = d.y;
-    pg().drawRectangle({ x: MX, y: y - 40, width: CW, height: 40, borderColor: BLACK, borderWidth: 1 });
-    pg().drawText("REFERENCE NUMBER", { x: MX + 10, y: y - 15, size: 9, font: d.b });
-    pg().drawText(ref, { x: MX + 10, y: y - 31, size: 11, font: mono });
-    y -= 56;
+    pg().drawRectangle({ x: MX, y: y - 32, width: CW, height: 32, borderColor: BLACK, borderWidth: 1 });
+    pg().drawText("REFERENCE NUMBER", { x: MX + 10, y: y - 13, size: 8, font: d.b });
+    pg().drawText(ref, { x: MX + 10, y: y - 26, size: 10.5, font: mono });
+    y -= 46;
     const LX = MX, RX = MX + 280, CWID = 258;
     let ly = bar(LX, CWID + 2, y, "TRANSACTION DETAILS"), ry = bar(RX, CWID + 2, y, "DOCUMENT DETAILS");
-    ly = kv(LX, CWID, ly, "Reference Number", ref);
     ly = kv(LX, CWID, ly, "Transaction Type", "Contracting packet completed in a web browser");
     ly = kv(LX, CWID, ly, "Started At", stamp(S.startedAt || now));
     ly = kv(LX, CWID, ly, "Completed At", stamp(now));
@@ -493,24 +492,38 @@
     if (info.attachments.length) {
       d.ensure(60); y = bar(MX, CW, d.y, "ATTACHED DOCUMENTS (SHA-256 OF THE ORIGINAL FILE)"); d.y = y;
       for (const at of info.attachments) {
-        d.ensure(34);
+        d.ensure(14);
         const h = await sha256Hex(at.file.bytes);
-        const kb = at.file.size ? `${Math.round(at.file.size / 1024)} KB` : `${Math.round(at.file.bytes.length / 1024)} KB`;
-        pg().drawText(d.safe(`${at.label}  (${at.file.name}, ${kb})`).slice(0, 110), { x: MX + 3, y: d.y, size: 7.8, font: d.b });
-        pg().drawText(h, { x: MX + 3, y: d.y - 9.5, size: 7, font: mono });
-        d.y -= 21;
+        const kb = Math.round((at.file.size || at.file.bytes.length) / 1024);
+        let label = d.safe(`${at.label} (${at.file.name}, ${kb} KB)`);
+        while (label.length > 8 && d.b.widthOfTextAtSize(label, 7.2) > 300) label = label.slice(0, -2);
+        pg().drawText(label, { x: MX + 3, y: d.y, size: 7.2, font: d.b });
+        pg().drawText(h, { x: PW - MX - 3 - mono.widthOfTextAtSize(h, 6.4), y: d.y, size: 6.4, font: mono });
+        d.y -= 10.5;
       }
     }
-    d.ensure(40); y = bar(MX, CW, d.y - 4, "AUDIT LOG"); d.y = y;
+    const tzName = new Date(now).toLocaleTimeString("en-US", { timeZoneName: "short" }).split(" ").pop();
     const log = (S.log || []).concat([{ t: now, m: "Packet generated and completion certificate added" }]);
-    for (const e of log) {
-      const lines = d.wrap(e.m, false, 7.8, CW - 140);
-      d.ensure(lines.length * 10 + 4);
-      pg().drawText(d.safe(stamp(e.t)), { x: MX + 3, y: d.y, size: 7.6, font: d.f });
-      let ty = d.y; for (const ln of lines) { pg().drawText(d.safe(ln), { x: MX + 135, y: ty, size: 7.8, font: d.f }); ty -= 10; }
-      d.y -= lines.length * 10 + 2;
-    }
-    d.ensure(50); d.y -= 2;
+    const colW = CW / 2 - 8, short = (v) => new Date(v).toLocaleString("en-US", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const rows = log.map((e) => ({ t: short(e.t), lines: d.wrap(e.m, false, 7, colW - 70) }));
+    const hOf = (r) => r.lines.length * 8.6 + 1.5;
+    const total = rows.reduce((n, r) => n + hOf(r), 0);
+    d.ensure(Math.min(total / 2 + 80, 300));
+    y = bar(MX, CW, d.y - 4, `AUDIT LOG (times shown in ${tzName})`);
+    const top = y; let acc = 0, split = rows.length;
+    for (let i = 0; i < rows.length; i++) { if (acc >= total / 2) { split = i; break; } acc += hOf(rows[i]); }
+    const drawCol = (list, x) => {
+      let ty = top;
+      for (const r of list) {
+        pg().drawText(d.safe(r.t), { x, y: ty, size: 6.8, font: d.f });
+        r.lines.forEach((ln, i) => pg().drawText(d.safe(ln), { x: x + 66, y: ty - i * 8.6, size: 7, font: d.f }));
+        ty -= hOf(r);
+      }
+      return ty;
+    };
+    const e1 = drawCol(rows.slice(0, split), MX + 3), e2 = drawCol(rows.slice(split), MX + CW / 2 + 8);
+    d.y = Math.min(e1, e2);
+    d.ensure(40); d.y -= 2;
     d.para(`This certificate was generated inside the signer's own web browser when this packet was created. It has not been verified by any third party. No IP address, location, or account information was collected, and nothing was uploaded or stored. The packet checksum covers pages 1-${info.preCount} as they were before this page was added; the file's final SHA-256 fingerprint is shown on the download screen.`, { size: 7.2, lh: 9, color: GRAY });
   }
 
