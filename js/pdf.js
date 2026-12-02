@@ -1,0 +1,476 @@
+// Builds the final contracting packet entirely in the browser with pdf-lib.
+// Nothing is uploaded anywhere; the result is returned as bytes.
+(function () {
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+
+  const NAVY = rgb(0.11, 0.27, 0.52);
+  const RED = rgb(0.84, 0.13, 0.15);
+  const GRAY = rgb(0.38, 0.38, 0.38);
+  const LIGHT = rgb(0.78, 0.78, 0.78);
+  const BLACK = rgb(0, 0, 0);
+  const WHITE = rgb(1, 1, 1);
+  const PW = 612, PH = 792, MX = 36, CW = PW - MX * 2;
+
+  const fmtDate = (v) => {
+    if (!v) return "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    return m ? `${m[2]}/${m[3]}/${m[1]}` : v;
+  };
+  const b64ToBytes = (b64) => {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  const dataUrlToBytes = (u) => b64ToBytes(u.split(",")[1]);
+
+  class Doc {
+    constructor(pdf, fonts, logo, sig) {
+      this.pdf = pdf; this.f = fonts.reg; this.b = fonts.bold; this.logo = logo; this.sig = sig;
+      this.charsets = {
+        reg: new Set(this.f.getCharacterSet()),
+        bold: new Set(this.b.getCharacterSet()),
+      };
+    }
+    safe(s, bold) {
+      const set = bold ? this.charsets.bold : this.charsets.reg;
+      s = String(s == null ? "" : s)
+        .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+        .replace(/[–—]/g, "-").replace(/ /g, " ").replace(/[\r\t]/g, " ");
+      let out = "";
+      for (const ch of s) {
+        const cp = ch.codePointAt(0);
+        out += ch === "\n" || set.has(cp) ? ch : "?";
+      }
+      return out;
+    }
+    // ---- page scaffolding -------------------------------------------------
+    newPage(title) {
+      this.baseTitle = title;
+      this.page = this.pdf.addPage([PW, PH]);
+      this.header(title);
+      this.footer();
+      this.y = PH - 84;
+      return this.page;
+    }
+    cont() {
+      const t = /Continued\)$/.test(this.baseTitle) ? this.baseTitle : this.baseTitle + " (Continued)";
+      this.newPage(t);
+      this.baseTitle = t;
+    }
+    ensure(h) { if (this.y - h < 52) this.cont(); }
+    rr(x, yTop, w, h, r, opts) {
+      const p = `M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`;
+      this.page.drawSvgPath(p, Object.assign({ x, y: yTop }, opts));
+    }
+    header(title) {
+      const pg = this.page;
+      const N = 14, bandH = 56;
+      for (let i = 0; i < N; i++) {
+        const t = i / (N - 1);
+        pg.drawRectangle({
+          x: 0, y: PH - bandH + (bandH / N) * (N - 1 - i), width: PW, height: bandH / N + 0.6,
+          color: rgb(0.04 + 0.30 * t, 0.36 + 0.34 * t, 0.65 + 0.22 * t),
+        });
+      }
+      const pw = 270, ph = 54, px = (PW - pw) / 2, pTop = PH - 8;
+      this.rr(px, pTop, pw, ph, 14, { color: WHITE, borderColor: rgb(0.85, 0.88, 0.92), borderWidth: 1 });
+      const lw = 84, lh = lw * (100 / 320);
+      pg.drawImage(this.logo, { x: (PW - lw) / 2, y: pTop - 6 - lh, width: lw, height: lh });
+      this.drawCentered(title, pTop - 46, 13.5, true, NAVY, pw - 20);
+    }
+    footer() {
+      this.rr(28, 40, PW - 56, 24, 7, { color: RED });
+      this.drawCentered("If you have any questions about this page, please email contracting@insuratec.org", 29, 8.6, true, WHITE, PW - 70);
+    }
+    drawCentered(str, y, size, bold, color, maxW) {
+      const font = bold ? this.b : this.f;
+      str = this.safe(str, bold);
+      while (maxW && font.widthOfTextAtSize(str, size) > maxW && size > 6) size -= 0.3;
+      const w = font.widthOfTextAtSize(str, size);
+      this.page.drawText(str, { x: (PW - w) / 2, y, size, font, color });
+    }
+    // ---- text helpers --------------------------------------------------------
+    wrap(text, bold, size, maxW) {
+      const font = bold ? this.b : this.f;
+      const lines = [];
+      for (const para of this.safe(text, bold).split("\n")) {
+        let line = "";
+        for (const word of para.split(" ")) {
+          const t = line ? line + " " + word : word;
+          if (font.widthOfTextAtSize(t, size) <= maxW) { line = t; continue; }
+          if (line) lines.push(line);
+          // break very long tokens
+          let w = word;
+          while (font.widthOfTextAtSize(w, size) > maxW) {
+            let n = w.length;
+            while (n > 1 && font.widthOfTextAtSize(w.slice(0, n), size) > maxW) n--;
+            lines.push(w.slice(0, n)); w = w.slice(n);
+          }
+          line = w;
+        }
+        lines.push(line);
+      }
+      return lines;
+    }
+    para(text, o = {}) {
+      const size = o.size || 9, lh = o.lh || size * 1.32, x = o.x == null ? MX : o.x, w = o.w || CW - (x - MX);
+      const lines = this.wrap(text, o.bold, size, w);
+      for (const ln of lines) {
+        this.ensure(lh);
+        this.y -= lh;
+        this.page.drawText(ln, { x, y: this.y + lh * 0.22, size, font: o.bold ? this.b : this.f, color: o.color || BLACK });
+      }
+      if (o.after) this.y -= o.after;
+    }
+    heading(text, o = {}) {
+      this.ensure(34);
+      this.y -= 8;
+      this.page.drawLine({ start: { x: MX, y: this.y }, end: { x: PW - MX, y: this.y }, thickness: 1.2, color: BLACK });
+      this.y -= 16;
+      this.drawCentered(text, this.y, o.size || 11, true, BLACK, CW);
+      this.y -= 12;
+    }
+    callout(text, o = {}) {
+      const size = o.size || 8.8, pad = 8;
+      const lines = this.wrap(text, true, size, CW - pad * 2);
+      const h = lines.length * size * 1.3 + pad * 2;
+      this.ensure(h + 6);
+      this.rr(MX, this.y, CW, h, 8, { color: o.color || RED });
+      let ty = this.y - pad - size;
+      for (const ln of lines) {
+        this.page.drawText(ln, { x: MX + pad, y: ty + 1, size, font: this.b, color: WHITE });
+        ty -= size * 1.3;
+      }
+      this.y -= h + 8;
+    }
+    // A row of labelled fields: [[label, value, fraction], ...]
+    fields(items, o = {}) {
+      const gap = 10, h = o.h || 28;
+      this.ensure(h);
+      const total = items.reduce((a, i) => a + (i[2] || 1), 0);
+      const avail = CW - gap * (items.length - 1);
+      let x = MX;
+      const base = this.y - h + 6;
+      for (const [label, value, frac] of items) {
+        const w = avail * ((frac || 1) / total);
+        this.page.drawText(this.safe(label.toUpperCase()), { x, y: this.y - 8, size: 6.2, font: this.b, color: GRAY });
+        let size = 9.5, v = this.safe(value);
+        while (this.b.widthOfTextAtSize(v, size) > w - 2 && size > 5.5) size -= 0.3;
+        if (this.b.widthOfTextAtSize(v, size) > w - 2) {
+          while (v.length > 1 && this.b.widthOfTextAtSize(v + "...", size) > w - 2) v = v.slice(0, -1);
+          v += "...";
+        }
+        this.page.drawText(v, { x: x + 1, y: base + 4, size, font: this.b, color: BLACK });
+        this.page.drawLine({ start: { x, y: base }, end: { x: x + w, y: base }, thickness: 0.6, color: LIGHT });
+        x += w + gap;
+      }
+      this.y -= h;
+    }
+    box(x, y, checked, size = 8) {
+      this.page.drawRectangle({ x, y, width: size, height: size, borderColor: BLACK, borderWidth: 0.8, color: WHITE });
+      if (checked) {
+        const o = { thickness: 1.3, color: BLACK };
+        this.page.drawLine({ start: { x: x + 1.5, y: y + 1.5 }, end: { x: x + size - 1.5, y: y + size - 1.5 }, ...o });
+        this.page.drawLine({ start: { x: x + 1.5, y: y + size - 1.5 }, end: { x: x + size - 1.5, y: y + 1.5 }, ...o });
+      }
+    }
+    async signatureLine(label, dateStr, o = {}) {
+      this.ensure(58);
+      const sh = 36, w = 260;
+      this.y -= 6;
+      if (this.sig) {
+        const r = Math.min(w / this.sig.width, sh / this.sig.height);
+        this.page.drawImage(this.sig, { x: MX + 50, y: this.y - sh, width: this.sig.width * r, height: this.sig.height * r });
+      }
+      const ly = this.y - sh - 2;
+      this.page.drawLine({ start: { x: MX + 50, y: ly }, end: { x: MX + 50 + w, y: ly }, thickness: 0.7, color: BLACK });
+      this.page.drawText(this.safe(label), { x: MX, y: ly + 2, size: 7.5, font: this.b, color: BLACK });
+      this.page.drawText("DATE", { x: MX + 340, y: ly + 2, size: 7.5, font: this.b, color: BLACK });
+      this.page.drawText(this.safe(fmtDate(dateStr)), { x: MX + 372, y: ly + 3, size: 9.5, font: this.b, color: BLACK });
+      this.page.drawLine({ start: { x: MX + 370, y: ly }, end: { x: MX + 480, y: ly }, thickness: 0.7, color: BLACK });
+      this.y = ly - 14;
+    }
+    // ---- attachments -----------------------------------------------------------
+    async attach(file, label) {
+      const stamp = (page, n, total) => {
+        const { height } = page.getSize();
+        page.drawText(this.safe(`Attachment: ${label}${total > 1 ? `  (page ${n} of ${total})` : ""}`), {
+          x: 18, y: height - 12, size: 7, font: this.b, color: rgb(0.45, 0.45, 0.45),
+        });
+      };
+      const isPdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
+      if (isPdf) {
+        const src = await PDFDocument.load(file.bytes, { ignoreEncryption: true });
+        const pages = await this.pdf.copyPages(src, src.getPageIndices());
+        pages.forEach((p, i) => { this.pdf.addPage(p); stamp(p, i + 1, pages.length); });
+      } else {
+        const isPng = /png/i.test(file.type) || /\.png$/i.test(file.name);
+        const img = isPng ? await this.pdf.embedPng(file.bytes) : await this.pdf.embedJpg(file.bytes);
+        const page = this.pdf.addPage([PW, PH]);
+        const r = Math.min((PW - 72) / img.width, (PH - 96) / img.height, 1.6);
+        const w = img.width * r, h = img.height * r;
+        page.drawImage(img, { x: (PW - w) / 2, y: (PH - h) / 2 - 8, width: w, height: h });
+        stamp(page, 1, 1);
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  async function buildPacket(S, onProgress) {
+    const say = (m) => onProgress && onProgress(m);
+    const F = S.f;
+    const pdf = await PDFDocument.create();
+    const fonts = { reg: await pdf.embedFont(StandardFonts.Helvetica), bold: await pdf.embedFont(StandardFonts.HelveticaBold) };
+    const logo = await pdf.embedPng(dataUrlToBytes(ASSETS.logo));
+    const sig = S.sigData ? await pdf.embedPng(dataUrlToBytes(S.sigData)) : null;
+    const d = new Doc(pdf, fonts, logo, sig);
+    const first = (F.first || "").trim(), last = (F.last || "").trim();
+    const who = `${first} ${last}`.trim();
+    const names = {
+      aml: `${who} AML.pdf`,
+      eo: `${who} E&O.pdf`,
+      license: `${who} ${F.licenseState || "ST"} Life License.pdf`,
+      dl: `${who} DL.pdf`,
+      check: `${who} Voided Check.pdf`,
+    };
+    const yn = (v) => (v ? "Yes" : "No");
+
+    // ---- Summary ---------------------------------------------------------------
+    say("Building summary page");
+    d.newPage("Contracting Packet Summary");
+    d.fields([["Agent", F.legalName || who, 2], ["Date prepared", fmtDate(new Date().toISOString().slice(0, 10)), 1]]);
+    d.y -= 4;
+    d.para("This packet was completed on the UniTrust Contracting website and generated entirely in the agent's browser. Attached documents follow the section they belong to.", { size: 9, color: GRAY, after: 8 });
+    const bgYes = window.BG_QUESTIONS.filter((q) => S.bg[q.id] && S.bg[q.id].ans === "yes");
+    const rows = [
+      ["New Agent Profile", "Completed"],
+      ["Business Entity", S.biz ? F.bizName || "Completed" : "Not applicable"],
+      ["Background & Legal Questions", bgYes.length ? `${bgYes.length} \"Yes\" answer(s): ${bgYes.map((q) => q.id).join(", ")}` : "All answers \"No\""],
+      ["Personal Address History", `${(S.addrRows || []).length} address(es)`],
+      ["AML Training", F.amlProvider ? `${F.amlProvider} - ${fmtDate(F.amlDate)}` : "-"],
+      ["E&O Insurance", F.eoHold === "Yes" ? `Yes - ${F.eoProvider || ""}` : "No"],
+      ["Carrier History", S.noCarriers ? "No prior carrier appointments" : `${(S.carriers || []).filter((c) => c.name).length} carrier(s)`],
+      ["IRS Form W-9", "Completed"],
+      ["Direct Deposit (EFT)", "Completed"],
+      ["Signature Authorization", S.agree.auth ? "Signed" : "Not signed"],
+    ];
+    for (const [a, b] of rows) {
+      d.ensure(16); d.y -= 16;
+      d.page.drawText(d.safe(a), { x: MX, y: d.y + 3, size: 9.5, font: d.b });
+      d.page.drawText(d.safe(b), { x: MX + 200, y: d.y + 3, size: 9.5, font: d.f });
+      d.page.drawLine({ start: { x: MX, y: d.y }, end: { x: PW - MX, y: d.y }, thickness: 0.4, color: LIGHT });
+    }
+    d.y -= 12;
+    d.para("Attached documents", { bold: true, size: 10, after: 3 });
+    const attList = [];
+    for (const q of bgYes) for (const f of (S.bg[q.id].files || [])) attList.push(`Explanation support for question ${q.id}: ${f.name}`);
+    for (const k of ["aml", "eo", "license", "dl", "check"]) attList.push(`${names[k]} - ${S.files[k] ? "attached" : "NOT ATTACHED"}`);
+    for (const a of attList) d.para("-  " + a, { size: 9, lh: 12 });
+
+    // ---- New Agent Profile -----------------------------------------------------
+    say("Building profile");
+    d.newPage("New Agent Profile");
+    d.fields([["New Producer / Contracting Agent LEGAL NAME", F.legalName]]);
+    d.fields([["New Producer / Contracting Agent PREFERRED NAME", F.preferredName]]);
+    d.heading("CONTRACTING AGENT");
+    d.fields([["Last name", F.last], ["First name", F.first], ["Middle name", F.middle]]);
+    d.fields([["Social security #", F.ssn, 1.2], ["Gender", F.gender, 0.8], ["Date of birth", fmtDate(F.dob), 1], ["Married?", F.married, 0.7]]);
+    d.fields([["Cell phone", F.cell], ["Home phone", F.home], ["Fax", F.fax], ["Driver license state", F.dlState, 0.9]]);
+    d.fields([["Email", F.email, 1.6], ["Driver license #", F.dlNum, 1.4]]);
+    d.fields([["Current residential address", F.addr, 2.4], ["City", F.city, 1.2], ["State", F.state, 0.5], ["Zip", F.zip, 0.7]]);
+    d.fields([["Move-in date", fmtDate(F.moveIn), 1]]);
+    if (S.mailDiff) d.fields([["Mailing address", F.mAddr, 2.4], ["City", F.mCity, 1.2], ["State", F.mState, 0.5], ["Zip", F.mZip, 0.7]]);
+    else d.para("Mailing address: same as residence address.", { size: 8.5, color: GRAY });
+    d.heading("BUSINESS ENTITY", { size: 11 });
+    if (S.biz) {
+      d.fields([["Business name", F.bizName, 2], ["Tax ID", F.taxId, 1], ["Principal agent name", F.principalName, 2]]);
+      d.fields([["Principal agent title", F.principalTitle], ["Company type", F.companyType, 1]]);
+      d.fields([["Business license #", F.bizLicense], ["Business resident state", F.bizResState, 0.8], ["Office phone", F.officePhone], ["Office fax", F.officeFax]]);
+      d.fields([["Business email", F.bizEmail, 1.4], ["Business website", F.bizWeb, 1.6]]);
+      d.fields([["Business address", F.bizAddr, 2.4], ["City", F.bizCity, 1.2], ["State", F.bizState, 0.5], ["Zip", F.bizZip, 0.7]]);
+      d.fields([["Move-in date", fmtDate(F.bizMoveIn), 1]]);
+    } else {
+      d.para("Not applicable - contracting as an individual.", { size: 9, color: GRAY });
+    }
+
+    // ---- Background questions ----------------------------------------------------
+    say("Building background questions");
+    d.newPage("Background & Legal Questions");
+    const attachQueue = [];
+    for (const q of window.BG_QUESTIONS) {
+      const a = S.bg[q.id] || {};
+      const ind = q.sub ? 22 : 0, qx = MX + ind, qw = CW - ind - 86;
+      const size = 8.4, lh = 10.6;
+      const lines = d.wrap(`${q.id}${q.sub ? "." : "."}  ${q.t}`, !q.sub, size, qw);
+      d.ensure(lines.length * lh + 14);
+      d.y -= 3;
+      let ty = d.y - lh + 2;
+      for (const ln of lines) { d.page.drawText(ln, { x: qx, y: ty, size, font: q.sub ? d.f : d.b }); ty -= lh; }
+      const bx = PW - MX - 70, by = d.y - lh - 0;
+      d.box(bx, by + 2, a.ans === "yes"); d.page.drawText("YES", { x: bx + 11, y: by + 3.5, size: 7.5, font: d.b });
+      d.box(bx + 36, by + 2, a.ans === "no"); d.page.drawText("NO", { x: bx + 47, y: by + 3.5, size: 7.5, font: d.b });
+      d.y -= lines.length * lh + 3;
+      if (a.ans === "yes") {
+        const el = d.wrap(a.text || "(no explanation provided)", false, 8.4, CW - 40);
+        const files = (a.files || []).map((f) => `Attached: ${f.name}`);
+        const bh = (el.length + files.length) * 10.6 + 20;
+        d.ensure(Math.min(bh, 120));
+        d.page.drawText("EXPLANATION", { x: MX + 24, y: d.y - 10, size: 6.5, font: d.b, color: RED });
+        d.y -= 14;
+        for (const ln of el) { d.ensure(12); d.y -= 10.6; d.page.drawText(ln, { x: MX + 24, y: d.y + 2, size: 8.4, font: d.f, color: rgb(0.1, 0.1, 0.35) }); }
+        for (const f of files) { d.ensure(12); d.y -= 10.6; d.page.drawText(d.safe(f), { x: MX + 24, y: d.y + 2, size: 8, font: d.b, color: RED }); }
+        d.y -= 4;
+        for (const f of a.files || []) attachQueue.push({ file: f, label: `${who} - Explanation for question ${q.id} - ${f.name}` });
+      }
+    }
+    d.ensure(150);
+    d.y -= 8;
+    d.callout("If You Answered \"YES\" to any of the above questions: explanations (and any supporting documents) for each \"YES\" answer are included in this packet, directly after the attestation below.");
+    d.para("AGENT ATTESTATION OF INFORMATION AND ANSWERS:", { bold: true, size: 10, after: 2 });
+    d.para(window.ATTESTATION, { size: 9, after: 2 });
+    await d.signatureLine("SIGNATURE", S.agree.att ? F.attDate : "");
+    say("Attaching explanation documents");
+    for (const q of attachQueue) await d.attach(q.file, q.label);
+
+    // ---- Address history -----------------------------------------------------------
+    say("Building address history");
+    d.newPage("Personal Address History");
+    d.para("PLEASE PROVIDE RESIDENCE HISTORY FOR THE LAST 7 YEARS. START WITH CURRENT ADDRESS BACK.", { size: 8.5, after: 4 });
+    for (const r of S.addrRows || []) {
+      d.ensure(70);
+      d.fields([["Home address", r.street, 2.6], ["City", r.city, 1.3], ["State", r.state, 0.5], ["Zip", r.zip, 0.7]]);
+      d.fields([["Move-in date", fmtDate(r.moveIn), 1], ["Move-out date", r.moveOut ? fmtDate(r.moveOut) : "Present", 1], ["", "", 2.6]], { h: 26 });
+      d.y -= 2;
+    }
+
+    // ---- AML, E&O -------------------------------------------------------------------
+    say("Building AML / E&O");
+    d.newPage("AML, E&O & Required Documentation");
+    d.heading("Anti-Money Laundering Training (AML)", { size: 12 });
+    d.para("Anti-Money Laundering (AML) training is required by most of our carriers. Contracts will not be sent to the carriers prior to completion of AML.", { size: 8.6, color: GRAY, after: 2 });
+    d.fields([["AML provider", F.amlProvider, 1.4], ["Completion date", fmtDate(F.amlDate), 1]]);
+    d.para(`AML certificate: ${S.files.aml ? "attached (" + names.aml + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.aml ? NAVY : RED });
+    d.heading("Errors And Omissions Insurance (E&O)", { size: 12 });
+    d.fields([["Currently hold E&O coverage?", F.eoHold, 1], ["Provider", F.eoProvider, 2]]);
+    await d.signatureLine("SIGNATURE", S.agree.eo ? F.eoDate : "");
+    d.para(`E&O certificate: ${S.files.eo ? "attached (" + names.eo + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.eo ? NAVY : RED });
+    d.heading("Additional Required Documentation", { size: 12 });
+    d.para(`State insurance license (${F.licenseState || "-"}): ${S.files.license ? "attached (" + names.license + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.license ? NAVY : RED });
+    d.para(`Unexpired driver's license: ${S.files.dl ? "attached (" + names.dl + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.dl ? NAVY : RED });
+    say("Attaching AML / E&O / license / driver's license");
+    for (const k of ["aml", "eo", "license", "dl"]) if (S.files[k]) await d.attach(S.files[k], names[k]);
+
+    // ---- Carrier history ---------------------------------------------------------------
+    say("Building carrier history");
+    d.newPage("Carrier History");
+    d.fields([["Your name", F.legalName || who, 1.5], ["Date licensed", fmtDate(F.dateLicensed), 1]]);
+    d.y -= 2;
+    const cols = [{ t: "Carrier Name", w: 150 }, { t: "Release Date", w: 70 }, { t: "Current carrier debt? If so, how much?", w: 150 }, { t: "Previous IMO / Agency", w: 170 }];
+    const row = (cells, bold, bg) => {
+      const hts = cells.map((c, i) => d.wrap(c, bold, 8.4, cols[i].w - 8).length);
+      const h = Math.max(22, Math.max(...hts) * 10.6 + 8);
+      d.ensure(h);
+      let x = MX;
+      cells.forEach((c, i) => {
+        d.page.drawRectangle({ x, y: d.y - h, width: cols[i].w, height: h, borderColor: BLACK, borderWidth: 0.7, color: bg || WHITE });
+        let ty = d.y - 13;
+        for (const ln of d.wrap(c, bold, 8.4, cols[i].w - 8)) { d.page.drawText(ln, { x: x + 4, y: ty, size: 8.4, font: bold ? d.b : d.f }); ty -= 10.6; }
+        x += cols[i].w;
+      });
+      d.y -= h;
+    };
+    row(cols.map((c) => c.t), true, rgb(0.92, 0.92, 0.92));
+    if (S.noCarriers) row(["No prior carrier appointments", "", "", ""]);
+    else for (const c of S.carriers || []) row([c.name || "", fmtDate(c.release), c.debt || "", c.imo || ""]);
+    d.y -= 10;
+    d.callout("IMPORTANT! Please cancel or terminate any current contracts before continuing contracting with UniTrust Financial Group.");
+
+    // ---- W-9 (official IRS page from the packet) ------------------------------------------
+    say("Filling W-9");
+    await fillW9(pdf, d, S, fonts);
+
+    // ---- EFT -----------------------------------------------------------------------------------
+    say("Building direct deposit");
+    d.newPage("Electronic Funds Transfer");
+    d.para("Starter checks and deposit slips will not be accepted. Carriers require a pre-printed voided check AND the check number must be over 100 - or a signed letter from a bank representative must accompany this form. The following information must be pre-printed (cannot be handwritten) on your document: account holder's name, routing number, and account number.", { bold: true, size: 9.2, after: 8 });
+    d.fields([["Account holder name - must match the name on the voided check", F.eftName, 2.4], ["Account type", F.eftType, 1]]);
+    d.fields([["Routing #", F.routing], ["Account number", F.acct]]);
+    d.fields([["Financial institution name", F.bank]]);
+    d.fields([["Branch address", F.bankAddr, 2.4], ["City", F.bankCity, 1.2], ["State", F.bankState, 0.5], ["Zip", F.bankZip, 0.7]]);
+    d.y -= 6;
+    d.para(window.EFT_AUTH, { size: 8.8, after: 4 });
+    await d.signatureLine("SIGNATURE", S.agree.eft ? F.eftDate : "");
+    d.para(`Voided check or bank letter: ${S.files.check ? "attached (" + names.check + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.check ? NAVY : RED });
+    if (S.files.check) await d.attach(S.files.check, names.check);
+
+    // ---- Signature authorization ----------------------------------------------------------------
+    say("Building signature authorization");
+    d.newPage("Signature Authorization");
+    d.para("PLEASE READ THIS AUTHORIZATION, SIGN IN THE BOX BELOW AND SUBMIT THIS FORM BY FOLLOWING THE INSTRUCTIONS PROVIDED ON THE COVER PAGE.", { size: 8.8, after: 8 });
+    d.para(`I, ${F.legalName || who}, ${window.SIGAUTH_BODY}`, { size: 9.2, lh: 12.4, after: 14 });
+    const bw = 340, bh = 112, bx = (PW - bw) / 2, bTop = d.y;
+    d.page.drawRectangle({ x: bx, y: bTop - bh, width: bw, height: bh, borderColor: rgb(0.1, 0.3, 0.7), borderWidth: 1 });
+    if (S.agree.auth && sig) {
+      const r = Math.min((bw - 24) / sig.width, (bh - 24) / sig.height);
+      d.page.drawImage(sig, { x: bx + (bw - sig.width * r) / 2, y: bTop - bh + (bh - sig.height * r) / 2, width: sig.width * r, height: sig.height * r });
+    }
+    d.y = bTop - bh - 16;
+    d.fields([["Printed name", F.legalName || who, 2], ["Date", fmtDate(S.agree.auth ? F.authDate : ""), 1]]);
+
+    pdf.setTitle(`${who} contracting packet`);
+    pdf.setProducer("UniTrust Contracting Packet (browser-generated)");
+    pdf.setCreator("UniTrust Contracting Packet");
+    say("Finalizing");
+    return { bytes: await pdf.save(), fileName: `${who} contracting packet.pdf`.replace(/[\\/:*?"<>|]/g, "") };
+  }
+
+  // Overlay text onto the packet's official W-9 page. Coordinates are in PDF
+  // points measured from the top-left (converted below).
+  async function fillW9(pdf, d, S, fonts) {
+    const F = S.f;
+    const src = await PDFDocument.load(b64ToBytes(ASSETS.w9));
+    const [page] = await pdf.copyPages(src, [0]);
+    pdf.addPage(page);
+    const T = (str, x, yTop, size = 9.5, font = fonts.reg) => {
+      str = d.safe(str);
+      if (!str) return;
+      while (font.widthOfTextAtSize(str, size) > 300 && size > 6) size -= 0.3;
+      page.drawText(str, { x, y: PH - yTop, size, font, color: rgb(0.05, 0.05, 0.45) });
+    };
+    const X = (x, yTop) => {
+      const o = { thickness: 1.3, color: rgb(0.05, 0.05, 0.45) };
+      page.drawLine({ start: { x: x + 1, y: PH - yTop + 1 }, end: { x: x + 7, y: PH - yTop - 5 }, ...o });
+      page.drawLine({ start: { x: x + 1, y: PH - yTop - 5 }, end: { x: x + 7, y: PH - yTop + 1 }, ...o });
+    };
+    T(F.w9_name, 104, 246);
+    T(F.w9_biz, 104, 268);
+    // 3a federal tax classification checkboxes (x = left edge of box, y = top)
+    const cls = { individual: [101, 291.5], c: [187.5, 291.5], s: [246.5, 291.5], partnership: [309.5, 291.5], trust: [364, 291.5], llc: [101, 302.7], other: [101, 333] };
+    if (cls[F.w9_class]) X(...cls[F.w9_class]);
+    if (F.w9_class === "llc") T(F.w9_llc, 392, 309, 9.5, fonts.bold);
+    if (F.w9_class === "other") T(F.w9_other, 172, 340.5, 8.5);
+    if (S.f.w9_3b) X(409.5, 351.5);
+    T(F.w9_exempt, 492, 309, 9);
+    T(F.w9_fatca, 430, 352, 9);
+    T(F.w9_addr, 104, 389);
+    T(`${F.w9_city || ""}${F.w9_city ? ", " : ""}${F.w9_state || ""} ${F.w9_zip || ""}`.trim(), 104, 409);
+    T(F.w9_acct, 104, 429);
+    const digits = String(F.w9_tin || "").replace(/\D/g, "");
+    if (F.w9_tinType === "ein") {
+      T(digits.slice(0, 2).split("").join(" "), 399, 505.5, 10.5, fonts.bold);
+      T(digits.slice(2).split("").join(" "), 441, 505.5, 10.5, fonts.bold);
+    } else {
+      T(digits.slice(0, 3).split("").join(" "), 395, 466, 10.5, fonts.bold);
+      T(digits.slice(3, 5).split("").join(" "), 442, 466, 10.5, fonts.bold);
+      T(digits.slice(5).split("").join(" "), 478, 466, 10.5, fonts.bold);
+    }
+    if (S.agree.w9 && d.sig) {
+      const r = Math.min(150 / d.sig.width, 19 / d.sig.height);
+      page.drawImage(d.sig, { x: 142, y: PH - 641.5, width: d.sig.width * r, height: d.sig.height * r });
+      T(fmtDate(F.w9Date), 388, 638, 9.5);
+    }
+  }
+
+  window.buildPacket = buildPacket;
+})();
