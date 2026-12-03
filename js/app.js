@@ -603,6 +603,7 @@
 
   // ---- TEST-MODE live send (hidden unless js/config.js sets an endpoint AND the URL has #testsend) ----
   const testSendOn = () => !!(window.MAIL_ENDPOINT && /testsend/.test(location.hash));
+  if (testSendOn()) { const pv = document.querySelector(".privacy"); if (pv) pv.innerHTML = "<strong>Private by design.</strong> Nothing is stored on this website. Your answers stay in this browser tab and are erased when you close or refresh the page. When you finish, you submit your packet directly to UniTrust by email, and you can download your own copy too."; }
   function toB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
   async function testSend(btn) {
     const msg = $("#sendMsg"), say = (t) => { if (msg) msg.textContent = t; };
