@@ -55,7 +55,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue);bo
 .yn input{width:18px;height:18px;accent-color:var(--navy)}
 .expl{grid-column:1/-1;background:#fff6f6;border:1px solid #f1c9cb;border-radius:10px;padding:12px}
 .q.sub .expl{margin-left:0}
-.file{border:2px dashed var(--line);border-radius:12px;padding:14px;background:#fafcfe;margin:8px 0}
+.file{border:2px dashed var(--line);border-radius:12px;padding:20px 22px;background:#fafcfe;margin:12px 0}
+.file .filehint{color:var(--red);font-weight:700;font-size:.95rem;margin:6px 0 14px}
 .file .nm{font-weight:700;color:var(--navy);word-break:break-all}
 .file .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .file .ok{color:var(--ok);font-weight:700}

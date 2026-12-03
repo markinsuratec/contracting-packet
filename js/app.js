@@ -91,7 +91,7 @@
   });
   function fileSlot(key, title, hint) {
     const f = S.files[key];
-    return `<div class="file"><div><strong>${title}</strong><br><small class="hint">${hint}</small></div>
+    return `<div class="file"><div><strong>${title}</strong><div class="filehint">${hint}</div></div>
       ${f ? `<div class="fileitem"><span><span class="ok">✓ Attached:</span> <span class="nm">${esc(f.name)}</span> <small>(${Math.round(f.size / 1024)} KB)</small><br><small class="hint">It will be included in your packet as “${esc(fileNames()[key])}”.</small></span>
         <button type="button" class="btn sm" data-act="rmfile" data-key="${key}">Remove</button></div>`
         : `<div class="row"><input type="file" accept="${ACCEPT}" data-file="${key}" aria-label="${esc(title)}"></div>`}
