@@ -112,3 +112,12 @@ progress{width:100%;height:8px}
 .note.alert b{color:#fff}
 @keyframes alertpulse{0%,100%{box-shadow:0 0 0 0 rgba(215,33,38,.65);transform:scale(1)}50%{box-shadow:0 0 0 12px rgba(215,33,38,0);transform:scale(1.015)}}
 @media (prefers-reduced-motion:reduce){.note.alert{animation:none}}
+
+.result .meta{margin:4px 0 14px;color:var(--muted,#555)}
+.result h3{margin:22px 0 8px;font-size:1.05rem}
+.submitbox{border:2px solid var(--navy);border-radius:10px;padding:14px 16px;background:#fff;margin:6px 0 4px}
+.submitbox p{margin:0 0 10px}
+.submitbox.sent{border-color:#1e7b45;background:#e8f6ee;color:#14532d}
+.submitbox.sent p{margin:0}
+.btn.big{font-size:1.1rem;padding:14px 26px}
+details.fp{margin-top:14px}details.fp summary{cursor:pointer;color:var(--navy);font-size:.9rem}

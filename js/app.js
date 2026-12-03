@@ -457,21 +457,29 @@
       <ul class="checklist">${rows.map(({ s, errs }) => `<li><span class="ic ${errs.length ? "no" : "ok"}">${errs.length ? "!" : "✓"}</span><span><b>${esc(s.name)}</b>${errs.length ? ` — <a href="#" data-act="goto" data-id="${s.id}">needs attention</a>` : s.id === "bg" ? ` — ${bgYes ? bgYes + " “Yes” answer(s) with explanations" : "all “No”"}` : ""}</span></li>`).join("")}</ul>
       <h2>Documents that will be merged in</h2>
       <ul class="checklist">${attach.map(([k, t]) => `<li><span class="ic ${S.files[k] ? "ok" : "no"}">${S.files[k] ? "✓" : "!"}</span><span><b>${t}</b> — ${S.files[k] ? esc(names[k]) : "not attached"}</span></li>`).join("")}</ul>
-      <div class="note">Your download is a ZIP containing <b>${esc(who())} contracting packet.pdf</b> plus each document as its own PDF. It contains your Social Security number and bank details — store and send it securely.</div>
+      <div class="note">Your download is a ZIP containing <b>${esc(who())} contracting packet.pdf</b> plus each document as its own PDF. It contains your Social Security number and bank details — keep your copy somewhere secure.</div>
       ${busy ? `<p class="big"><progress></progress><br>${esc(busy)}…</p>` : ""}
       <div class="sigrow"><button type="button" class="btn red" data-act="generate"${busy || !allOk ? " disabled" : ""}>${result ? "Regenerate packet" : "Create my packet"}</button></div>
       ${!allOk ? `<p class="hint">Finish the sections marked “needs attention” to enable download.</p>` : ""}
       <div class="error" id="genErr" hidden></div>
-      ${result ? `<div class="result"><h2>Your packet is ready</h2>
-        <p><b>${esc(result.fileName)}</b> · ${(result.bytes.length / 1048576).toFixed(1)} MB · ${result.pages} pages</p>
-        <p class="hint">File fingerprint (SHA-256):<br><code class="mono">${result.fingerprint}</code></p>
+      ${result ? (testSendOn() ? `<div class="result"><h2>Your packet is ready</h2>
+        <p class="meta"><b>${esc(result.fileName)}</b><br>${result.pages} pages · ${(result.zipSize / 1048576).toFixed(1)} MB</p>
+        <div class="submitbox" id="submitBox"><p><b>Last step:</b> submit your packet to UniTrust Financial Group.</p>
+          <div class="sigrow"><button type="button" class="btn red big" data-act="testsend">Submit my packet to UniTrust</button></div>
+          <div class="hint" id="sendMsg" role="status"></div></div>
+        <h3>Keep a copy for your records</h3>
+        <div class="sigrow"><a class="btn primary" href="${result.zipUrl}" download="${esc(result.zipName)}" data-act="downloaded">⬇ Download ZIP</a>
+        <a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download PDF only</a>
+        <a class="btn" href="${result.url}" target="_blank" rel="noopener">Preview</a></div>
+        <p class="hint">The ZIP holds the full packet plus each document as its own PDF. Nothing is saved on this site. When you close this page your information is gone, so download your copy now.</p>
+        <details class="fp"><summary>Verification details</summary><p class="hint">File fingerprint (SHA-256) of the packet PDF:<br><code class="mono">${result.fingerprint}</code></p></details></div>` : `<div class="result"><h2>Your packet is ready</h2>
+        <p class="meta"><b>${esc(result.fileName)}</b><br>${result.pages} pages · ${(result.zipSize / 1048576).toFixed(1)} MB</p>
         <div class="sigrow"><a class="btn primary" href="${result.zipUrl}" download="${esc(result.zipName)}" data-act="downloaded">⬇ Download ZIP (packet + ${result.zipCount} individual files)</a></div>
-        <p class="hint">${esc(result.zipName)} · ${(result.zipSize / 1048576).toFixed(1)} MB. Opens into the full packet plus a folder with each document as its own PDF, named “${esc(who())} {document}.pdf”.</p>
-        <div class="sigrow"><a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download full packet PDF only</a>
-        <a class="btn" href="${result.url}" target="_blank" rel="noopener">Open preview</a></div>
-        ${testSendOn() ? `<div class="note"><b>TEST MODE:</b> send this ZIP to the test mailbox only. Use fake data.<div class="sigrow"><button type="button" class="btn red" data-act="testsend">Send test copy by email</button></div><div class="hint" id="sendMsg" role="status"></div></div>` : ""}
+        <div class="sigrow"><a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download PDF only</a>
+        <a class="btn" href="${result.url}" target="_blank" rel="noopener">Preview</a></div>
         <p>${esc(SUBMIT_HELP)}</p>
-        <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone — so download your files now.</p></div>` : ""}</div>`;
+        <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone, so download your files now.</p>
+        <details class="fp"><summary>Verification details</summary><p class="hint">File fingerprint (SHA-256):<br><code class="mono">${result.fingerprint}</code></p></details></div>`) : ""}</div>`;
   };
 
   // ---- Shell rendering ------------------------------------------------------------------------------
@@ -589,13 +597,14 @@
   async function testSend(btn) {
     const msg = $("#sendMsg"), say = (t) => { if (msg) msg.textContent = t; };
     if (!result || !testSendOn()) return;
-    btn.disabled = true; say("Sending…");
+    btn.disabled = true; say("Submitting… this can take up to a minute.");
     try {
       const r = await fetch(window.MAIL_ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ filename: result.zipName, who: who(), zip: toB64(result.zipBytes) }) });
       const j = await r.json();
-      say(j && j.ok ? "Sent. Check the test mailbox (" + (j.sizeMb || "?") + " MB)." : "Not sent: " + ((j && j.error) || "unknown error"));
-    } catch (err) { say("Not sent: " + (err && err.message ? err.message : err)); }
+      if (j && j.ok) { const bx = $("#submitBox"); if (bx) { bx.classList.add("sent"); bx.innerHTML = "<p><b>✓ Submitted.</b> UniTrust has received your packet. Please also download your copy below.</p>"; } return; }
+      say("Could not submit: " + ((j && j.error) || "unknown error") + ". Please download your ZIP below and email it to contracting@insuratec.org.");
+    } catch (err) { say("Could not submit (" + (err && err.message ? err.message : err) + "). Please download your ZIP below and email it to contracting@insuratec.org."); }
     btn.disabled = false;
   }
 
