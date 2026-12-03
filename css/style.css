@@ -133,3 +133,6 @@ details.fp{margin-top:14px}details.fp summary{cursor:pointer;color:var(--navy);f
 .cover tr:last-child td{border-bottom:0}
 @media (max-width:700px){.cover td:first-child{white-space:normal;width:40%}}
 .note.testing{background:#fff4d6;border:2px solid #e0a100;color:#5a3d00;margin:12px 0}
+.file.dragover{border-color:var(--blue);border-style:solid;background:#e4f1fb;box-shadow:0 0 0 4px rgba(26,124,196,.2)}
+.file .dropmsg{color:var(--muted);font-size:.9rem}
+.file.dragover .dropmsg{color:var(--navy);font-weight:700}

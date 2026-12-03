@@ -94,7 +94,7 @@
     return `<div class="file"><div><strong>${title}</strong><div class="filehint">${hint}</div></div>
       ${f ? `<div class="fileitem"><span><span class="ok">✓ Attached:</span> <span class="nm">${esc(f.name)}</span> <small>(${Math.round(f.size / 1024)} KB)</small><br><small class="hint">It will be included in your packet as “${esc(fileNames()[key])}”.</small></span>
         <button type="button" class="btn sm" data-act="rmfile" data-key="${key}">Remove</button></div>`
-        : `<div class="row"><input type="file" accept="${ACCEPT}" data-file="${key}" aria-label="${esc(title)}"></div>`}
+        : `<div class="row"><input type="file" accept="${ACCEPT}" data-file="${key}" aria-label="${esc(title)}"><span class="dropmsg">or drag and drop the file here</span></div>`}
       <div class="hint err-${key}"></div></div>`;
   }
   function bgFiles(id) {
@@ -102,7 +102,7 @@
     return `<div class="file"><strong>Supporting documents (optional)</strong>
       <small class="hint"><br>Court papers, letters, etc. They are placed right after the explanation in your packet.</small>
       ${list.map((f, i) => `<div class="fileitem"><span class="nm">${esc(f.name)}</span><button type="button" class="btn sm" data-act="rmbg" data-id="${id}" data-i="${i}">Remove</button></div>`).join("")}
-      <div class="row"><input type="file" accept="${ACCEPT}" multiple data-bgfile="${id}" aria-label="Supporting documents for question ${id}"></div>
+      <div class="row"><input type="file" accept="${ACCEPT}" multiple data-bgfile="${id}" aria-label="Supporting documents for question ${id}"><span class="dropmsg">or drag and drop files here</span></div>
       <div class="hint err-bg-${id}"></div></div>`;
   }
 
@@ -348,7 +348,7 @@
     </div>`;
 
   R.att = () => `<div class="card"><h1>Agent Attestation</h1>
-    <div class="callout blue">${esc(ATTESTATION)}</div>
+    <div class="callout">${esc(ATTESTATION)}</div>
     ${signBlock("att", "attDate", "<b>I attest</b> that the information I have provided is true to the best of my knowledge, and I apply my signature above.")}</div>`;
 
   R.addr = () => {
@@ -382,10 +382,10 @@
     <h2>Additional required documentation</h2>
     ${LIC.keys(S).map((k, i) => `<div class="rowcard"><h3>${i ? "Additional state license " + (i + 1) : "State insurance license"}${i ? `<button type="button" class="btn sm" data-act="rmlic" data-i="${i}">Remove</button>` : ""}</h3>
       <div class="grid">${states("State of insurance license", "f." + LIC.stateKey(k), { req: 1, span: 4 })}</div>
-      ${fileSlot(k, "State insurance license" + (i ? " " + (i + 1) : ""), "Named by state, e.g. “John Jones TX Life License”")}</div>`).join("")}
+      ${fileSlot(k, "State insurance license" + (i ? " " + (i + 1) : ""), `Will be saved as “${esc(fileNames()[k].replace(/\.pdf$/i, ""))}”`)}</div>`).join("")}
     ${LIC.keys(S).length < LIC.max ? `<div class="sigrow"><button type="button" class="btn" data-act="addlic">+ Add another state license</button></div>` : ""}
     ${fileSlot("dl", "Unexpired driver’s license", "Make sure it is right side up")}
-    <div class="callout">Missing documents will cause delays!</div>
+    <div class="note alert release" role="alert"><b>Missing documents will cause delays!</b><br>Upload right-side-up documents only. Sideways or upside-down files will be sent back and delay your contracting.</div>
     ${check("bypass.docs", "I understand missing documents will delay my application — let me continue without attaching every document.")}</div>`;
 
   R.carrier = () => `<div class="card"><h1>Carrier History</h1>
@@ -431,6 +431,7 @@
   };
 
   R.eft = () => `<div class="card"><h1>Electronic Funds Transfer (Direct Deposit)</h1>
+    <div class="note alert release" role="alert"><b>Don’t skip the upload!</b> This page needs a voided check or bank letter. The upload box is in the middle of the page, just above your signature.</div>
     <div class="callout">Starter checks and deposit slips will not be accepted. Carriers require a pre-printed voided check AND the check number must be over 100 — or a signed letter from a bank representative must accompany this form. The account holder’s name, routing number, and account number must be pre-printed (not handwritten) on your document.</div>
     <div class="grid">
     ${field("Account holder name — must match the name on the voided check", "f.eftName", { req: 1, span: 8 })}
@@ -439,10 +440,12 @@
     ${field("Account number", "f.acct", { req: 1, mask: "digits", inputmode: "numeric", span: 4 })}${field("Confirm account number", "f.acctConfirm", { req: 1, mask: "digits", inputmode: "numeric", span: 4, hint: "Not printed in the packet — only used to catch typos" })}
     ${field("Financial institution name", "f.bank", { req: 1, span: 12 })}
     ${field("Branch address", "f.bankAddr", { req: 1, span: 6 })}${field("City", "f.bankCity", { req: 1, span: 3 })}${states("State", "f.bankState", { req: 1 })}${field("ZIP", "f.bankZip", { req: 1, mask: "zip", span: 3 })}</div>
+    <h2>Upload your voided check or bank letter</h2>
+    <div class="note alert release" role="alert"><b>Required: you cannot continue until you upload a voided check or bank letter here.</b><br>Attach it in the box below, before you sign.</div>
+    ${fileSlot("check", "Voided check or bank letter", "Pre-printed name, routing and account number")}
     <p class="hint">${esc(EFT_AUTH)}</p>
     ${signBlock("eft", "eftDate", "<b>I authorize</b> the Company to initiate credit entries as described above, and apply my signature.")}
-    <h2>Voided check or bank letter</h2>
-    ${fileSlot("check", "Voided check or bank letter", "Pre-printed name, routing and account number")}</div>`;
+</div>`;
 
   R.auth = () => `<div class="card"><h1>Signature Authorization</h1>
     <p class="lead">Please read this authorization, sign, and continue.</p>
@@ -538,6 +541,21 @@
     t.classList.remove("bad");
     if (/^addrRows|^f\.(addr|moveIn|city|state|zip)$/.test(t.dataset.k) && $("#cov")) $("#cov").innerHTML = covText(coverage());
   });
+  // Drag-and-drop onto any upload box (.file): hands the dropped files to that box's file input.
+  const dropBox = (e) => { const b = e.target.closest && e.target.closest(".file"); return b && b.querySelector('input[type="file"]') ? b : null; };
+  ["dragenter", "dragover"].forEach((ev) => document.addEventListener(ev, (e) => { const b = dropBox(e); if (b && e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) { e.preventDefault(); b.classList.add("dragover"); } }));
+  document.addEventListener("dragleave", (e) => { const b = e.target.closest && e.target.closest(".file"); if (b && !b.contains(e.relatedTarget)) b.classList.remove("dragover"); });
+  document.addEventListener("drop", (e) => {
+    document.querySelectorAll(".file.dragover").forEach((x) => x.classList.remove("dragover"));
+    const b = dropBox(e); if (!b || !e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    const inp = b.querySelector('input[type="file"]'), dt = new DataTransfer();
+    [...e.dataTransfer.files].slice(0, inp.multiple ? 20 : 1).forEach((f) => dt.items.add(f));
+    inp.files = dt.files; inp.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Stop the browser from opening a file that is dropped outside an upload box (which would wipe the form).
+  ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); }));
+
   document.addEventListener("change", async (e) => {
     const t = e.target;
     if (t.dataset && t.dataset.k) {
