@@ -127,3 +127,8 @@ details.fp{margin-top:14px}details.fp summary{cursor:pointer;color:var(--navy);f
 .sigprev{margin:8px 0 4px}
 .signgrid{margin-top:24px}
 .signgrid .check{padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f7fafd}
+.cover{width:100%;border-collapse:collapse}
+.cover td{padding:11px 14px 11px 0;border-bottom:1px solid #edf0f4;vertical-align:top;line-height:1.45}
+.cover td:first-child{width:36%;padding-right:22px;white-space:nowrap}
+.cover tr:last-child td{border-bottom:0}
+@media (max-width:700px){.cover td:first-child{white-space:normal;width:40%}}
