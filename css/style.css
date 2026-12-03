@@ -122,3 +122,8 @@ progress{width:100%;height:8px}
 .submitbox.sent p{margin:0}
 .btn.big{font-size:1.1rem;padding:14px 26px}
 details.fp{margin-top:14px}details.fp summary{cursor:pointer;color:var(--navy);font-size:.9rem}
+.callout .hint,.callout small,.callout p,.callout div{color:#fff;opacity:1}
+.note.alert.release{margin:18px 0;padding:18px 22px;font-size:1.05rem;line-height:1.5}.note.alert.release .quote{display:block;margin-top:8px;font-size:1.15rem}
+.sigprev{margin:8px 0 4px}
+.signgrid{margin-top:24px}
+.signgrid .check{padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f7fafd}

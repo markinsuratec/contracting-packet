@@ -1,4 +1,15 @@
 // Builds the final contracting packet entirely in the browser with pdf-lib.
+  // Multiple state licenses: keys license, license2, license3 ... (state fields licenseState, licenseState2 ...)
+  window.LIC = {
+    max: 6,
+    keys: (S) => Array.from({ length: Math.max(1, Math.min(6, S.nLic || 1)) }, (_, i) => (i ? "license" + (i + 1) : "license")),
+    stateKey: (k) => "licenseState" + k.slice(7),
+    name(S, who, k) {
+      const keys = window.LIC.keys(S), st = (S.f[window.LIC.stateKey(k)] || "ST");
+      const dup = keys.slice(0, keys.indexOf(k)).filter((x) => (S.f[window.LIC.stateKey(x)] || "ST") === st).length;
+      return `${who} ${st} Life License${dup ? " " + (dup + 1) : ""}.pdf`;
+    },
+  };
 // Nothing is uploaded anywhere; the result is returned as bytes.
 (function () {
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
@@ -230,10 +241,12 @@
     const names = {
       aml: `${who} AML.pdf`,
       eo: `${who} E&O.pdf`,
-      license: `${who} ${F.licenseState || "ST"} Life License.pdf`,
       dl: `${who} DL.pdf`,
       check: `${who} Voided Check.pdf`,
     };
+    const licKeys = window.LIC.keys(S);
+    for (const k of licKeys) names[k] = window.LIC.name(S, who, k);
+    const docKeys = ["aml", "eo", ...licKeys, "dl", "check"];
     const yn = (v) => (v ? "Yes" : "No");
     // Section marks: each part runs from its start page to the next part's start.
     const marks = [];
@@ -269,7 +282,7 @@
     d.para("Attached documents", { bold: true, size: 10, after: 3 });
     const attList = [];
     for (const q of bgYes) for (const f of (S.bg[q.id].files || [])) attList.push(`Explanation support for question ${q.id}: ${f.name}`);
-    for (const k of ["aml", "eo", "license", "dl", "check"]) attList.push(`${names[k]} - ${S.files[k] ? "attached" : "NOT ATTACHED"}`);
+    for (const k of docKeys) attList.push(`${names[k]} - ${S.files[k] ? "attached" : "NOT ATTACHED"}`);
     for (const a of attList) d.para("-  " + a, { size: 9, lh: 12 });
 
     // ---- New Agent Profile -----------------------------------------------------
@@ -364,10 +377,10 @@
     await d.signatureLine("SIGNATURE", S.agree.eo ? F.eoDate : "");
     d.para(`E&O certificate: ${S.files.eo ? "attached (" + names.eo + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.eo ? NAVY : RED });
     d.heading("Additional Required Documentation", { size: 12 });
-    d.para(`State insurance license (${F.licenseState || "-"}): ${S.files.license ? "attached (" + names.license + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.license ? NAVY : RED });
+    for (const k of licKeys) d.para(`State insurance license (${F[window.LIC.stateKey(k)] || "-"}): ${S.files[k] ? "attached (" + names[k] + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files[k] ? NAVY : RED });
     d.para(`Unexpired driver's license: ${S.files.dl ? "attached (" + names.dl + ")" : "NOT ATTACHED"}`, { bold: true, size: 9, color: S.files.dl ? NAVY : RED });
     say("Attaching AML / E&O / license / driver's license");
-    for (const k of ["aml", "eo", "license", "dl"]) if (S.files[k]) { P(names[k]); await d.attach(S.files[k], names[k]); }
+    for (const k of ["aml", "eo", ...licKeys, "dl"]) if (S.files[k]) { P(names[k]); await d.attach(S.files[k], names[k]); }
 
     // ---- Carrier history ---------------------------------------------------------------
     say("Building carrier history");
@@ -438,7 +451,7 @@
     const preHash = await sha256Hex(await pdf.save());
     const attachments = [];
     for (const q of window.BG_QUESTIONS) for (const f of ((S.bg[q.id] || {}).files || [])) attachments.push({ label: `Explanation support, question ${q.id}`, file: f });
-    for (const k of ["aml", "eo", "license", "dl", "check"]) if (S.files[k]) attachments.push({ label: names[k], file: S.files[k] });
+    for (const k of docKeys) if (S.files[k]) attachments.push({ label: names[k], file: S.files[k] });
     P(`${who} Completion Certificate.pdf`);
     await addCertificate(pdf, d, fonts, S, { who, preHash, preCount, attachments });
     say("Finalizing");

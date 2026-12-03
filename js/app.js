@@ -85,10 +85,10 @@
     return { name: file.name, type, size: file.size, bytes: new Uint8Array(await file.arrayBuffer()) };
   }
   const who = () => `${(S.f.first || "First").trim()} ${(S.f.last || "Last").trim()}`;
-  const fileNames = () => ({
+  const fileNames = () => Object.assign({
     aml: `${who()} AML.pdf`, eo: `${who()} E&O.pdf`,
-    license: `${who()} ${S.f.licenseState || "ST"} Life License.pdf`, dl: `${who()} DL.pdf`, check: `${who()} Voided Check.pdf`,
-  });
+    dl: `${who()} DL.pdf`, check: `${who()} Voided Check.pdf`,
+  }, ...LIC.keys(S).map((k) => ({ [k]: LIC.name(S, who(), k) })));
   function fileSlot(key, title, hint) {
     const f = S.files[key];
     return `<div class="file"><div><strong>${title}</strong><div class="filehint">${hint}</div></div>
@@ -163,7 +163,7 @@
   // ---- Signing block shared by several steps -------------------------------------------------
   function signBlock(agreeKey, dateKey, text) {
     return `<h2>Signature</h2>${sigBlock()}
-      <div class="grid"><div class="s12">${check("agree." + agreeKey, text)}</div>
+      <div class="grid signgrid"><div class="s12">${check("agree." + agreeKey, text)}</div>
       ${field("Date", "f." + dateKey, { type: "date", span: 4, req: true })}</div>`;
   }
 
@@ -240,11 +240,11 @@
       return e;
     },
     docs() {
-      const e = need(["f.amlProvider", "f.amlDate", "f.eoHold", "f.licenseState"]).map((p) => ({ p, m: "Required" }));
+      const e = need(["f.amlProvider", "f.amlDate", "f.eoHold", ...LIC.keys(S).map((k) => "f." + LIC.stateKey(k))]).map((p) => ({ p, m: "Required" }));
       if (S.f.eoHold === "Yes" && empty("f.eoProvider")) e.push({ p: "f.eoProvider", m: "E&O provider required" });
       if (S.f.eoHold && !S.agree.eo) e.push({ p: "agree.eo", m: "Sign the E&O line" });
       if (S.f.eoHold && empty("f.eoDate")) e.push({ p: "f.eoDate", m: "E&O date required" });
-      if (!S.bypass.docs) ["aml", "eo", "license", "dl"].forEach((k) => { if (!S.files[k]) e.push({ p: "file." + k, m: `Attach: ${fileNames()[k]}` }); });
+      if (!S.bypass.docs) ["aml", "eo", ...LIC.keys(S), "dl"].forEach((k) => { if (!S.files[k]) e.push({ p: "file." + k, m: `Attach: ${fileNames()[k]}` }); });
       return e;
     },
     carrier() {
@@ -373,21 +373,26 @@
     <div class="grid">${field("AML provider", "f.amlProvider", { req: 1, span: 8 })}${field("Completion date", "f.amlDate", { req: 1, type: "date", span: 4 })}</div>
     ${fileSlot("aml", "AML certificate", "PDF, PNG or JPG")}
     <h2>Errors &amp; Omissions Insurance (E&amp;O)</h2>
-    <p class="lead">E&amp;O insurance is required for all new agents. More information: www.360coveragepros.com/unitrust/errors-and-omissions</p>
+    <p class="lead">E&amp;O insurance is required for all new agents. More information: <a href="https://www.360coveragepros.com/unitrust/errors-and-omissions" target="_blank" rel="noopener">www.360coveragepros.com/unitrust/errors-and-omissions</a></p>
     <div class="fld s12"><span>Do you currently hold E&amp;O coverage? <b class="req">*</b></span>${radios("f.eoHold", [["Yes", "Yes"], ["No", "No"]], { re: 1 })}</div>
     ${S.f.eoHold === "Yes" ? `<div class="grid">${field("Provider", "f.eoProvider", { req: 1, span: 8 })}</div>` : ""}
     ${S.f.eoHold === "No" ? `<div class="note">E&amp;O is required for all new agents. You can continue, but your contracts cannot be processed until coverage is in place.</div>` : ""}
     ${S.f.eoHold ? signBlock("eo", "eoDate", "I apply my signature to the E&amp;O section.") : ""}
     ${fileSlot("eo", "E&O certificate", "PDF, PNG or JPG")}
     <h2>Additional required documentation</h2>
-    <div class="grid">${states("State of insurance license", "f.licenseState", { req: 1, span: 4 })}</div>
-    ${fileSlot("license", "State insurance license", "Used in the file name, e.g. “John Jones TX Life License”")}
+    ${LIC.keys(S).map((k, i) => `<div class="rowcard"><h3>${i ? "Additional state license " + (i + 1) : "State insurance license"}${i ? `<button type="button" class="btn sm" data-act="rmlic" data-i="${i}">Remove</button>` : ""}</h3>
+      <div class="grid">${states("State of insurance license", "f." + LIC.stateKey(k), { req: 1, span: 4 })}</div>
+      ${fileSlot(k, "State insurance license" + (i ? " " + (i + 1) : ""), "Named by state, e.g. “John Jones TX Life License”")}</div>`).join("")}
+    ${LIC.keys(S).length < LIC.max ? `<div class="sigrow"><button type="button" class="btn" data-act="addlic">+ Add another state license</button></div>` : ""}
     ${fileSlot("dl", "Unexpired driver’s license", "Make sure it is right side up")}
     <div class="callout">Missing documents will cause delays!</div>
     ${check("bypass.docs", "I understand missing documents will delay my application — let me continue without attaching every document.")}</div>`;
 
   R.carrier = () => `<div class="card"><h1>Carrier History</h1>
     <p class="lead">Required for all licensed agents who have previously been appointed with life insurance carriers. We use this to assess eligibility for new contracts. Contact each carrier you were contracted with to gather the details.</p>
+        <div class="note alert release" role="alert"><b>IMPORTANT! Please cancel or terminate any current contracts before continuing contracting with UniTrust Financial Group.</b></div>
+    <div class="note alert release" role="alert"><b>Critical step: ask your carrier for your release eligibility date.</b><br>Use this exact wording:<br>
+      <b class="quote">“When am I eligible to transfer to a new IMO without a signed release from my current or previous IMO?”</b></div>
     <div class="grid">${field("Your name", "f.legalName", { span: 8, ro: 1, ph: who(), hint: "From your profile" })}${field("Date licensed", "f.dateLicensed", { req: 1, type: "date", span: 4 })}</div>
     ${check("noCarriers", "I have never been appointed with a carrier", { re: 1 })}
     ${S.noCarriers ? "" : S.carriers.map((c, i) => `<div class="rowcard"><h3>Carrier ${i + 1}${S.carriers.length > 1 ? `<button type="button" class="btn sm" data-act="delCarrier" data-i="${i}">Remove</button>` : ""}</h3><div class="grid">
@@ -395,9 +400,8 @@
       ${field("Current carrier debt? If so, how much?", `carriers.${i}.debt`, { span: 6, ph: "None, or amount" })}
       ${field("Previous IMO / Agency", `carriers.${i}.imo`, { span: 6, hint: "The top-line marketer, IMO, or brokerage you held contracts with." })}</div></div>`).join("")}
     ${S.noCarriers ? "" : `<div class="sigrow"><button type="button" class="btn" data-act="addCarrier">+ Add another carrier</button></div>`}
-    <div class="callout">IMPORTANT! Please cancel or terminate any current contracts before continuing contracting with UniTrust Financial Group.
-      <div class="hint"><br><span>When asking a carrier for your release eligibility date, use this wording:</span><br>
-      <b>“When am I eligible to transfer to a new IMO without a signed release from my current or previous IMO?”</b></div></div></div>`;
+
+</div>`;
 
   R.w9 = () => {
     const F = S.f, cls = F.w9_class;
@@ -408,7 +412,7 @@
     <p class="lead">Your answers are placed on the official W-9 (Rev. March 2024) page in your packet.</p>
     <div class="grid">
     ${field("1 · Name of entity/individual", "f.w9_name", { req: 1, span: 6, hint: "As shown on your income tax return." })}
-    ${field("2 · Business name / disregarded entity name, if different", "f.w9_biz", { span: 6 })}</div>
+    ${field("2 · Business / disregarded entity name", "f.w9_biz", { span: 6, hint: "Only if different from line 1." })}</div>
     <h2>3a · Federal tax classification (check one)</h2>
     <div class="opts">${opt("individual", "Individual / sole proprietor")}${opt("c", "C corporation")}${opt("s", "S corporation")}${opt("partnership", "Partnership")}${opt("trust", "Trust / estate")}${opt("llc", "LLC")}${opt("other", "Other")}</div>
     ${cls === "llc" ? `<div class="grid">${field("LLC tax classification (C = C corp, S = S corp, P = Partnership)", "f.w9_llc", { req: 1, span: 6, opts: ["C", "S", "P"] })}</div>` : ""}
@@ -451,7 +455,7 @@
     const rows = STEPS.slice(1, -1).map((s, i) => ({ s, errs: V[s.id]() }));
     const allOk = rows.every((r) => r.errs.length === 0);
     const bgYes = BG_QUESTIONS.filter((q) => (S.bg[q.id] || {}).ans === "yes").length;
-    const attach = [["aml", "AML certificate"], ["eo", "E&O certificate"], ["license", "State license"], ["dl", "Driver’s license"], ["check", "Voided check / bank letter"]];
+    const attach = [["aml", "AML certificate"], ["eo", "E&O certificate"], ...LIC.keys(S).map((k, i) => [k, "State license" + (LIC.keys(S).length > 1 ? " " + (i + 1) : "")]), ["dl", "Driver’s license"], ["check", "Voided check / bank letter"]];
     return `<div class="card"><h1>Review &amp; Download</h1>
       <p class="lead">Check the status below, then generate your packet. The PDF is built right here in your browser.</p>
       <ul class="checklist">${rows.map(({ s, errs }) => `<li><span class="ic ${errs.length ? "no" : "ok"}">${errs.length ? "!" : "✓"}</span><span><b>${esc(s.name)}</b>${errs.length ? ` — <a href="#" data-act="goto" data-id="${s.id}">needs attention</a>` : s.id === "bg" ? ` — ${bgYes ? bgYes + " “Yes” answer(s) with explanations" : "all “No”"}` : ""}</span></li>`).join("")}</ul>
@@ -585,6 +589,12 @@
     if (a === "delAddr") { S.addrRows.splice(+b.dataset.i, 1); return render(true); }
     if (a === "addCarrier") { S.carriers.push({}); return render(true); }
     if (a === "delCarrier") { S.carriers.splice(+b.dataset.i, 1); return render(true); }
+    if (a === "addlic") { S.nLic = Math.min(LIC.max, (S.nLic || 1) + 1); return render(true); }
+    if (a === "rmlic") {
+      const keys = LIC.keys(S), i = +b.dataset.i;
+      for (let j = i; j < keys.length - 1; j++) { S.files[keys[j]] = S.files[keys[j + 1]]; S.f[LIC.stateKey(keys[j])] = S.f[LIC.stateKey(keys[j + 1])]; }
+      const last = keys[keys.length - 1]; delete S.files[last]; delete S.f[LIC.stateKey(last)]; S.nLic = keys.length - 1; return render(true);
+    }
     if (a === "resign") { S.resign = true; return render(true); }
     if (/^sig/.test(a)) return sigAction(a);
     if (a === "generate") return generate();
