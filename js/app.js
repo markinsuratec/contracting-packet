@@ -466,24 +466,18 @@
       <div class="sigrow"><button type="button" class="btn red" data-act="generate"${busy || !allOk ? " disabled" : ""}>${result ? "Regenerate packet" : "Create my packet"}</button></div>
       ${!allOk ? `<p class="hint">Finish the sections marked “needs attention” to enable download.</p>` : ""}
       <div class="error" id="genErr" hidden></div>
-      ${result ? (testSendOn() ? `<div class="result"><h2>Your packet is ready</h2>
+      ${result ? `<div class="result"><h2>Your packet is ready</h2>
         <p class="meta"><b>${esc(result.fileName)}</b><br>${result.pages} pages · ${(result.zipSize / 1048576).toFixed(1)} MB</p>
-        <div class="submitbox" id="submitBox"><p><b>Last step:</b> submit your packet to UniTrust Financial Group.</p>
+        ${testSendOn() ? `<div class="submitbox" id="submitBox"><p><b>Last step:</b> submit your packet to UniTrust Financial Group.</p>
           <div class="sigrow"><button type="button" class="btn red big" data-act="testsend">Submit my packet to UniTrust</button></div>
-          <div class="hint" id="sendMsg" role="status"></div></div>
-        <h3>Keep a copy for your records</h3>
+          <div class="hint" id="sendMsg" role="status"></div></div>`
+        : `<div class="note testing"><b>This site is in testing mode and cannot send email for real.</b> Your packet has not been sent to anyone. Download your files below.</div>`}
+        <h3>${testSendOn() ? "Keep a copy for your records" : "Download your packet"}</h3>
         <div class="sigrow"><a class="btn primary" href="${result.zipUrl}" download="${esc(result.zipName)}" data-act="downloaded">⬇ Download ZIP</a>
         <a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download PDF only</a>
         <a class="btn" href="${result.url}" target="_blank" rel="noopener">Preview</a></div>
-        <p class="hint">The ZIP holds the full packet plus each document as its own PDF. Nothing is saved on this site. When you close this page your information is gone, so download your copy now.</p>
-        <details class="fp"><summary>Verification details</summary><p class="hint">File fingerprint (SHA-256) of the packet PDF:<br><code class="mono">${result.fingerprint}</code></p></details></div>` : `<div class="result"><h2>Your packet is ready</h2>
-        <p class="meta"><b>${esc(result.fileName)}</b><br>${result.pages} pages · ${(result.zipSize / 1048576).toFixed(1)} MB</p>
-        <div class="sigrow"><a class="btn primary" href="${result.zipUrl}" download="${esc(result.zipName)}" data-act="downloaded">⬇ Download ZIP (packet + ${result.zipCount} individual files)</a></div>
-        <div class="sigrow"><a class="btn" href="${result.url}" download="${esc(result.fileName)}" data-act="downloaded">Download PDF only</a>
-        <a class="btn" href="${result.url}" target="_blank" rel="noopener">Preview</a></div>
-        <p>${esc(SUBMIT_HELP)}</p>
-        <p class="hint">Nothing was uploaded or saved. When you close this page, your information is gone, so download your files now.</p>
-        <details class="fp"><summary>Verification details</summary><p class="hint">File fingerprint (SHA-256):<br><code class="mono">${result.fingerprint}</code></p></details></div>`) : ""}</div>`;
+        <p class="hint">The ZIP holds the full packet plus each document as its own PDF (${result.zipCount} files). Nothing is saved on this site. When you close this page your information is gone, so download your copy now.</p>
+        <details class="fp"><summary>Verification details</summary><p class="hint">File fingerprint (SHA-256) of the packet PDF:<br><code class="mono">${result.fingerprint}</code></p></details></div>` : ""}</div>`;
   };
 
   // ---- Shell rendering ------------------------------------------------------------------------------
@@ -601,8 +595,8 @@
     if (a === "testsend") return testSend(b);
   });
 
-  // ---- TEST-MODE live send (hidden unless js/config.js sets an endpoint AND the URL has #testsend) ----
-  const testSendOn = () => !!(window.MAIL_ENDPOINT && /testsend/.test(location.hash));
+  // ---- Submit: emails the finished ZIP through the Apps Script endpoint set in js/config.js ----
+  const testSendOn = () => !!window.MAIL_ENDPOINT;
   if (testSendOn()) { const pv = document.querySelector(".privacy"); if (pv) pv.innerHTML = "<strong>Private by design.</strong> Nothing is stored on this website. Your answers stay in this browser tab and are erased when you close or refresh the page. When you finish, you submit your packet directly to UniTrust by email, and you can download your own copy too."; }
   function toB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
   async function testSend(btn) {
@@ -611,7 +605,7 @@
     btn.disabled = true; say("Submitting… this can take up to a minute.");
     try {
       const r = await fetch(window.MAIL_ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ filename: result.zipName, who: who(), zip: toB64(result.zipBytes) }) });
+        body: JSON.stringify({ key: window.MAIL_KEY, filename: result.zipName, who: who(), zip: toB64(result.zipBytes) }) });
       const j = await r.json();
       if (j && j.ok) { const bx = $("#submitBox"); if (bx) { bx.classList.add("sent"); bx.innerHTML = "<p><b>✓ Submitted.</b> UniTrust has received your packet. Please also download your copy below.</p>"; } return; }
       say("Could not submit: " + ((j && j.error) || "unknown error") + ". Please download your ZIP below and email it to contracting@insuratec.org.");

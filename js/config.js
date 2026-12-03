@@ -1,3 +1,4 @@
-// TEST MODE ONLY. Paste the Apps Script web-app URL between the quotes to enable the hidden "Send test copy" button
-// (it only appears when the page address ends in #testsend). Leave empty to disable.
-window.MAIL_ENDPOINT = "https://script.google.com/macros/s/AKfycbyi1eGo3vYMSyoOtW8c6kuH1lxLNUrvJPEgOIYAEiR5u90VTsavdUcBQYhy24I6Wgps/exec";
+// Apps Script web-app URL that emails the finished packet. Leave MAIL_ENDPOINT empty to hide the Submit button.
+// MAIL_KEY is not a secret (it is visible in this public file); it only filters out generic bots. Must match KEY in Mailer.gs.
+window.MAIL_ENDPOINT = ""; // SENDING IS OFF. To turn it on, paste the Apps Script /exec URL here.
+window.MAIL_KEY = "xMEVWI33Cui7m0pK7nzrRTqM";
